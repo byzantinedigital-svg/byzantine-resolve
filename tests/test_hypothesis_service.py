@@ -72,15 +72,11 @@ def test_register_hypothesis(service, investigation, hypothesis):
 
 
 def test_retrieve_hypothesis(service, investigation, hypothesis):
-    assert service.get_hypothesis(
-        investigation.id, hypothesis.id
-    ) == hypothesis
+    assert service.get_hypothesis(investigation.id, hypothesis.id) == hypothesis
 
 
 def test_list_hypotheses(service, investigation, hypothesis):
-    assert service.list_hypotheses(
-        investigation.id
-    ) == (hypothesis,)
+    assert service.list_hypotheses(investigation.id) == (hypothesis,)
 
 
 def test_missing_hypothesis(service, investigation):
@@ -88,9 +84,7 @@ def test_missing_hypothesis(service, investigation):
         service.get_hypothesis(investigation.id, uuid4())
 
 
-def test_reject_cross_investigation_hypothesis(
-    service, hypothesis
-):
+def test_reject_cross_investigation_hypothesis(service, hypothesis):
     other = service.create_investigation(
         title="Separate case",
         description="Unrelated network issue.",
@@ -101,9 +95,7 @@ def test_reject_cross_investigation_hypothesis(
         service.get_hypothesis(other.id, hypothesis.id)
 
 
-def test_support_hypothesis(
-    service, investigation, hypothesis, confirmed_evidence
-):
+def test_support_hypothesis(service, investigation, hypothesis, confirmed_evidence):
     updated = service.associate_evidence(
         investigation_id=investigation.id,
         hypothesis_id=hypothesis.id,
@@ -115,9 +107,7 @@ def test_support_hypothesis(
     assert confirmed_evidence.id in updated.supporting_evidence_ids
 
 
-def test_contradict_hypothesis(
-    service, investigation, hypothesis, confirmed_evidence
-):
+def test_contradict_hypothesis(service, investigation, hypothesis, confirmed_evidence):
     updated = service.associate_evidence(
         investigation_id=investigation.id,
         hypothesis_id=hypothesis.id,
@@ -129,9 +119,7 @@ def test_contradict_hypothesis(
     assert confirmed_evidence.id in updated.contradicting_evidence_ids
 
 
-def test_reject_unverified_evidence(
-    service, investigation, hypothesis, evidence
-):
+def test_reject_unverified_evidence(service, investigation, hypothesis, evidence):
     with pytest.raises(InvestigationRuleError):
         service.associate_evidence(
             investigation_id=investigation.id,
@@ -140,14 +128,10 @@ def test_reject_unverified_evidence(
             supports=True,
         )
 
-    assert service.get_hypothesis(
-        investigation.id, hypothesis.id
-    ) == hypothesis
+    assert service.get_hypothesis(investigation.id, hypothesis.id) == hypothesis
 
 
-def test_reject_contradicted_evidence(
-    service, investigation, hypothesis, evidence
-):
+def test_reject_contradicted_evidence(service, investigation, hypothesis, evidence):
     service.verify_evidence(
         investigation_id=investigation.id,
         evidence_id=evidence.id,
@@ -165,9 +149,7 @@ def test_reject_contradicted_evidence(
         )
 
 
-def test_reject_ai_generated_evidence(
-    service, investigation, hypothesis
-):
+def test_reject_ai_generated_evidence(service, investigation, hypothesis):
     evidence = service.add_evidence(
         investigation_id=investigation.id,
         title="AI suggestion",
@@ -185,9 +167,7 @@ def test_reject_ai_generated_evidence(
         )
 
 
-def test_reject_cross_investigation_association(
-    service, confirmed_evidence
-):
+def test_reject_cross_investigation_association(service, confirmed_evidence):
     other = service.create_investigation(
         title="Separate case",
         description="Unrelated workstation issue.",
@@ -233,9 +213,7 @@ def test_reject_duplicate_association(
     "status",
     [HypothesisStatus.CONFIRMED, HypothesisStatus.ELIMINATED],
 )
-def test_reject_resolution_without_evidence(
-    service, investigation, hypothesis, status
-):
+def test_reject_resolution_without_evidence(service, investigation, hypothesis, status):
     with pytest.raises(InvestigationRuleError):
         service.resolve_hypothesis(
             investigation_id=investigation.id,
@@ -254,8 +232,7 @@ def test_reject_resolution_without_evidence(
     ],
 )
 def test_valid_hypothesis_resolution(
-    service, investigation, hypothesis, confirmed_evidence,
-    supports, status
+    service, investigation, hypothesis, confirmed_evidence, supports, status
 ):
     service.associate_evidence(
         investigation.id,
@@ -277,9 +254,7 @@ def test_valid_hypothesis_resolution(
     assert updated.resolved_by == "Human investigator"
 
 
-def test_reject_invalid_resolution_status(
-    service, investigation, hypothesis
-):
+def test_reject_invalid_resolution_status(service, investigation, hypothesis):
     with pytest.raises(InvestigationRuleError):
         service.resolve_hypothesis(
             investigation_id=investigation.id,
@@ -290,9 +265,7 @@ def test_reject_invalid_resolution_status(
         )
 
 
-def test_reject_blank_resolution_notes(
-    service, investigation, hypothesis, confirmed_evidence
-):
+def test_reject_blank_resolution_notes(service, investigation, hypothesis, confirmed_evidence):
     service.associate_evidence(
         investigation.id,
         hypothesis.id,
@@ -309,9 +282,9 @@ def test_reject_blank_resolution_notes(
             resolution_notes="   ",
         )
 
-    assert service.get_hypothesis(
-        investigation.id, hypothesis.id
-    ).status == HypothesisStatus.SUPPORTED
+    assert (
+        service.get_hypothesis(investigation.id, hypothesis.id).status == HypothesisStatus.SUPPORTED
+    )
 
 
 def test_reject_finalized_hypothesis_changes(
@@ -342,9 +315,7 @@ def test_reject_finalized_hypothesis_changes(
         )
 
 
-def test_reject_non_boolean_association(
-    service, investigation, hypothesis, confirmed_evidence
-):
+def test_reject_non_boolean_association(service, investigation, hypothesis, confirmed_evidence):
     with pytest.raises(InvestigationRuleError):
         service.associate_evidence(
             investigation.id,

@@ -1,8 +1,13 @@
-﻿"""Service layer for evidence-driven investigations."""
+"""Database-backed investigation service."""
 
 from datetime import UTC, datetime
 from uuid import UUID
 
+from sqlalchemy.orm import Session, sessionmaker
+
+from byzantine_resolve.db.base import Base
+from byzantine_resolve.db.engine import create_database_engine
+from byzantine_resolve.db.session import create_session_factory
 from byzantine_resolve.models.enums import (
     EvidenceSource,
     EvidenceStatus,
@@ -15,6 +20,10 @@ from byzantine_resolve.models.enums import (
 from byzantine_resolve.models.evidence import Evidence
 from byzantine_resolve.models.hypothesis import Hypothesis
 from byzantine_resolve.models.investigation import Investigation
+from byzantine_resolve.services.unit_of_work import (
+    InvestigationUnitOfWork,
+    investigation_unit_of_work,
+)
 
 
 class InvestigationServiceError(Exception):
@@ -30,12 +39,26 @@ class InvestigationRuleError(InvestigationServiceError):
 
 
 class InvestigationService:
-    """Manage investigations, evidence, and hypotheses."""
+    """Manage investigations using persistent repositories."""
 
-    def __init__(self):
-        self._investigations: dict[UUID, Investigation] = {}
-        self._evidence: dict[UUID, Evidence] = {}
-        self._hypotheses: dict[UUID, Hypothesis] = {}
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session] | None = None,
+    ) -> None:
+        self._owned_engine = None
+
+        if session_factory is None:
+            self._owned_engine = create_database_engine("sqlite:///:memory:")
+            Base.metadata.create_all(self._owned_engine)
+            session_factory = create_session_factory(self._owned_engine)
+
+        self._session_factory = session_factory
+
+    def dispose(self) -> None:
+        """Release database resources owned by this service."""
+
+        if self._owned_engine is not None:
+            self._owned_engine.dispose()
 
     def create_investigation(
         self,
@@ -45,7 +68,7 @@ class InvestigationService:
         mode: InvestigationMode = InvestigationMode.LEARNING,
         severity: Severity = Severity.MEDIUM,
     ) -> Investigation:
-        """Create and register a new investigation."""
+        """Create and persist a new investigation."""
 
         investigation = Investigation(
             title=title,
@@ -55,60 +78,70 @@ class InvestigationService:
             severity=severity,
         )
 
-        self._investigations[investigation.id] = investigation
-
-        return investigation
+        with investigation_unit_of_work(self._session_factory) as work:
+            return work.investigations.add(investigation)
 
     def get_investigation(
         self,
         investigation_id: UUID,
     ) -> Investigation:
-        """Retrieve an investigation by its unique identifier."""
+        """Retrieve a persisted investigation."""
 
-        if investigation_id not in self._investigations:
-            raise RecordNotFoundError("Investigation not found.")
-
-        return self._investigations[investigation_id]
+        with investigation_unit_of_work(self._session_factory) as work:
+            return self._get_investigation(
+                work,
+                investigation_id,
+            )
 
     def list_investigations(self) -> tuple[Investigation, ...]:
-        """Return all registered investigations."""
+        """Return all persisted investigations."""
 
-        return tuple(self._investigations.values())
+        with investigation_unit_of_work(self._session_factory) as work:
+            return work.investigations.list_all()
+
+    def _get_investigation(
+        self,
+        work: InvestigationUnitOfWork,
+        investigation_id: UUID,
+    ) -> Investigation:
+        investigation = work.investigations.get(investigation_id)
+
+        if investigation is None:
+            raise RecordNotFoundError("Investigation not found.")
+
+        return investigation
 
     def _require_active_investigation(
         self,
+        work: InvestigationUnitOfWork,
         investigation_id: UUID,
     ) -> Investigation:
-        """Prevent changes to resolved or closed investigations."""
-
-        investigation = self.get_investigation(investigation_id)
+        investigation = self._get_investigation(
+            work,
+            investigation_id,
+        )
 
         if investigation.status in (
             InvestigationStatus.RESOLVED,
             InvestigationStatus.CLOSED,
         ):
-            raise InvestigationRuleError(
-                "Resolved or closed investigations cannot be modified."
-            )
+            raise InvestigationRuleError("Resolved or closed investigations cannot be modified.")
 
         return investigation
 
     def _update_investigation(
         self,
+        work: InvestigationUnitOfWork,
         investigation: Investigation,
         **changes,
     ) -> Investigation:
-        """Validate and store an updated investigation."""
-
         data = investigation.model_dump()
         data.update(changes)
         data["updated_at"] = datetime.now(UTC)
 
         updated = Investigation.model_validate(data)
 
-        self._investigations[updated.id] = updated
-
-        return updated
+        return work.investigations.update(updated)
 
     def start_investigation(
         self,
@@ -116,19 +149,20 @@ class InvestigationService:
     ) -> Investigation:
         """Transition an open investigation into active investigation."""
 
-        investigation = self._require_active_investigation(
-            investigation_id
-        )
-
-        if investigation.status != InvestigationStatus.OPEN:
-            raise InvestigationRuleError(
-                "Only open investigations can be started."
+        with investigation_unit_of_work(self._session_factory) as work:
+            investigation = self._require_active_investigation(
+                work,
+                investigation_id,
             )
 
-        return self._update_investigation(
-            investigation,
-            status=InvestigationStatus.IN_PROGRESS,
-        )
+            if investigation.status != InvestigationStatus.OPEN:
+                raise InvestigationRuleError("Only open investigations can be started.")
+
+            return self._update_investigation(
+                work,
+                investigation,
+                status=InvestigationStatus.IN_PROGRESS,
+            )
 
     def add_evidence(
         self,
@@ -138,29 +172,53 @@ class InvestigationService:
         source: EvidenceSource,
         source_reference: str,
     ) -> Evidence:
-        """Register new, initially unverified evidence."""
+        """Register and persist unverified evidence."""
 
-        investigation = self._require_active_investigation(
-            investigation_id
+        with investigation_unit_of_work(self._session_factory) as work:
+            self._require_active_investigation(
+                work,
+                investigation_id,
+            )
+
+            evidence = Evidence(
+                investigation_id=investigation_id,
+                title=title,
+                description=description,
+                source=source,
+                source_reference=source_reference,
+            )
+
+            stored = work.evidence.add(evidence)
+
+            investigation = self._get_investigation(
+                work,
+                investigation_id,
+            )
+
+            self._update_investigation(
+                work,
+                investigation,
+            )
+
+            return stored
+
+    def _get_evidence(
+        self,
+        work: InvestigationUnitOfWork,
+        investigation_id: UUID,
+        evidence_id: UUID,
+    ) -> Evidence:
+        """Retrieve evidence within the correct investigation."""
+
+        self._get_investigation(work, investigation_id)
+
+        evidence = work.evidence.get(
+            investigation_id,
+            evidence_id,
         )
 
-        evidence = Evidence(
-            investigation_id=investigation.id,
-            title=title,
-            description=description,
-            source=source,
-            source_reference=source_reference,
-        )
-
-        self._update_investigation(
-            investigation,
-            evidence_ids=(
-                *investigation.evidence_ids,
-                evidence.id,
-            ),
-        )
-
-        self._evidence[evidence.id] = evidence
+        if evidence is None:
+            raise RecordNotFoundError("Evidence not found in this investigation.")
 
         return evidence
 
@@ -169,39 +227,28 @@ class InvestigationService:
         investigation_id: UUID,
         evidence_id: UUID,
     ) -> Evidence:
-        """Retrieve evidence belonging to the specified investigation."""
+        """Retrieve persisted evidence."""
 
-        investigation = self.get_investigation(investigation_id)
-
-        if evidence_id not in investigation.evidence_ids:
-            raise RecordNotFoundError(
-                "Evidence not found in this investigation."
+        with investigation_unit_of_work(self._session_factory) as work:
+            return self._get_evidence(
+                work,
+                investigation_id,
+                evidence_id,
             )
-
-        evidence = self._evidence.get(evidence_id)
-
-        if evidence is None:
-            raise RecordNotFoundError("Evidence not found.")
-
-        if evidence.investigation_id != investigation_id:
-            raise InvestigationRuleError(
-                "Evidence belongs to a different investigation."
-            )
-
-        return evidence
 
     def list_evidence(
         self,
         investigation_id: UUID,
     ) -> tuple[Evidence, ...]:
-        """Return evidence registered to an investigation."""
+        """Return all evidence belonging to an investigation."""
 
-        investigation = self.get_investigation(investigation_id)
+        with investigation_unit_of_work(self._session_factory) as work:
+            self._get_investigation(
+                work,
+                investigation_id,
+            )
 
-        return tuple(
-            self.get_evidence(investigation_id, evidence_id)
-            for evidence_id in investigation.evidence_ids
-        )
+            return work.evidence.list_for_investigation(investigation_id)
 
     def verify_evidence(
         self,
@@ -211,51 +258,57 @@ class InvestigationService:
         verified_by: str,
         verification_notes: str,
     ) -> Evidence:
-        """Record a documented evidence verification decision."""
+        """Persist a documented evidence verification decision."""
 
-        investigation = self._require_active_investigation(
-            investigation_id
-        )
-
-        evidence = self.get_evidence(
-            investigation_id,
-            evidence_id,
-        )
-
-        if evidence.source == EvidenceSource.AI_GENERATED:
-            raise InvestigationRuleError(
-                "AI-generated evidence requires independent evidence."
+        with investigation_unit_of_work(self._session_factory) as work:
+            investigation = self._require_active_investigation(
+                work,
+                investigation_id,
             )
 
-        if evidence.status != EvidenceStatus.UNVERIFIED:
-            raise InvestigationRuleError(
-                "Evidence has already been reviewed."
+            evidence = self._get_evidence(
+                work,
+                investigation_id,
+                evidence_id,
             )
 
-        if status not in (
-            EvidenceStatus.CONFIRMED,
-            EvidenceStatus.CONTRADICTED,
-        ):
-            raise InvestigationRuleError(
-                "Invalid evidence verification status."
+            if evidence.source == EvidenceSource.AI_GENERATED:
+                raise InvestigationRuleError("AI-generated evidence requires independent evidence.")
+
+            if evidence.status != EvidenceStatus.UNVERIFIED:
+                raise InvestigationRuleError("Evidence has already been reviewed.")
+
+            if status not in (
+                EvidenceStatus.CONFIRMED,
+                EvidenceStatus.CONTRADICTED,
+            ):
+                raise InvestigationRuleError("Invalid evidence verification status.")
+
+            data = evidence.model_dump()
+
+            data.update(
+                status=status,
+                verified_by=verified_by,
+                verification_notes=verification_notes,
+                verified_at=datetime.now(UTC),
             )
 
-        data = evidence.model_dump()
+            Evidence.model_validate(data)
 
-        data.update(
-            status=status,
-            verified_by=verified_by,
-            verification_notes=verification_notes,
-            verified_at=datetime.now(UTC),
-        )
+            verified = work.evidence.verify(
+                investigation_id,
+                evidence_id,
+                status,
+                verified_by,
+                verification_notes,
+            )
 
-        updated = Evidence.model_validate(data)
+            self._update_investigation(
+                work,
+                investigation,
+            )
 
-        self._update_investigation(investigation)
-
-        self._evidence[evidence_id] = updated
-
-        return updated
+            return verified
 
     def add_hypothesis(
         self,
@@ -263,27 +316,54 @@ class InvestigationService:
         title: str,
         description: str,
     ) -> Hypothesis:
-        """Register a new proposed hypothesis."""
+        """Register and persist a proposed hypothesis."""
 
-        investigation = self._require_active_investigation(
-            investigation_id
+        with investigation_unit_of_work(self._session_factory) as work:
+            self._require_active_investigation(
+                work,
+                investigation_id,
+            )
+
+            hypothesis = Hypothesis(
+                investigation_id=investigation_id,
+                title=title,
+                description=description,
+            )
+
+            stored = work.hypotheses.add(hypothesis)
+
+            investigation = self._get_investigation(
+                work,
+                investigation_id,
+            )
+
+            self._update_investigation(
+                work,
+                investigation,
+            )
+
+            return stored
+
+    def _get_hypothesis(
+        self,
+        work: InvestigationUnitOfWork,
+        investigation_id: UUID,
+        hypothesis_id: UUID,
+    ) -> Hypothesis:
+        """Retrieve a hypothesis within the correct investigation."""
+
+        self._get_investigation(
+            work,
+            investigation_id,
         )
 
-        hypothesis = Hypothesis(
-            investigation_id=investigation.id,
-            title=title,
-            description=description,
+        hypothesis = work.hypotheses.get(
+            investigation_id,
+            hypothesis_id,
         )
 
-        self._update_investigation(
-            investigation,
-            hypothesis_ids=(
-                *investigation.hypothesis_ids,
-                hypothesis.id,
-            ),
-        )
-
-        self._hypotheses[hypothesis.id] = hypothesis
+        if hypothesis is None:
+            raise RecordNotFoundError("Hypothesis not found in this investigation.")
 
         return hypothesis
 
@@ -292,48 +372,39 @@ class InvestigationService:
         investigation_id: UUID,
         hypothesis_id: UUID,
     ) -> Hypothesis:
-        """Retrieve a hypothesis belonging to an investigation."""
+        """Retrieve a persisted hypothesis."""
 
-        investigation = self.get_investigation(investigation_id)
-
-        if hypothesis_id not in investigation.hypothesis_ids:
-            raise RecordNotFoundError(
-                "Hypothesis not found in this investigation."
+        with investigation_unit_of_work(self._session_factory) as work:
+            return self._get_hypothesis(
+                work,
+                investigation_id,
+                hypothesis_id,
             )
-
-        hypothesis = self._hypotheses.get(hypothesis_id)
-
-        if hypothesis is None:
-            raise RecordNotFoundError("Hypothesis not found.")
-
-        if hypothesis.investigation_id != investigation_id:
-            raise InvestigationRuleError(
-                "Hypothesis belongs to a different investigation."
-            )
-
-        return hypothesis
 
     def list_hypotheses(
         self,
         investigation_id: UUID,
     ) -> tuple[Hypothesis, ...]:
-        """Return all hypotheses registered to an investigation."""
+        """Return all hypotheses belonging to an investigation."""
 
-        investigation = self.get_investigation(investigation_id)
+        with investigation_unit_of_work(self._session_factory) as work:
+            self._get_investigation(
+                work,
+                investigation_id,
+            )
 
-        return tuple(
-            self.get_hypothesis(investigation_id, hypothesis_id)
-            for hypothesis_id in investigation.hypothesis_ids
-        )
+            return work.hypotheses.list_for_investigation(investigation_id)
 
     def _require_unresolved_hypothesis(
         self,
+        work: InvestigationUnitOfWork,
         investigation_id: UUID,
         hypothesis_id: UUID,
     ) -> Hypothesis:
-        """Prevent changes to finalized hypotheses."""
+        """Prevent modifications to finalized hypotheses."""
 
-        hypothesis = self.get_hypothesis(
+        hypothesis = self._get_hypothesis(
+            work,
             investigation_id,
             hypothesis_id,
         )
@@ -342,33 +413,29 @@ class InvestigationService:
             HypothesisStatus.CONFIRMED,
             HypothesisStatus.ELIMINATED,
         ):
-            raise InvestigationRuleError(
-                "Finalized hypotheses cannot be modified."
-            )
+            raise InvestigationRuleError("Finalized hypotheses cannot be modified.")
 
         return hypothesis
 
     def _require_confirmed_evidence(
         self,
+        work: InvestigationUnitOfWork,
         investigation_id: UUID,
         evidence_id: UUID,
     ) -> Evidence:
         """Require independently reviewed evidence."""
 
-        evidence = self.get_evidence(
+        evidence = self._get_evidence(
+            work,
             investigation_id,
             evidence_id,
         )
 
         if evidence.source == EvidenceSource.AI_GENERATED:
-            raise InvestigationRuleError(
-                "AI-generated evidence cannot establish a conclusion."
-            )
+            raise InvestigationRuleError("AI-generated evidence cannot establish a conclusion.")
 
         if evidence.status != EvidenceStatus.CONFIRMED:
-            raise InvestigationRuleError(
-                "Only confirmed evidence may support a conclusion."
-            )
+            raise InvestigationRuleError("Only confirmed evidence may support a conclusion.")
 
         return evidence
 
@@ -379,63 +446,48 @@ class InvestigationService:
         evidence_id: UUID,
         supports: bool,
     ) -> Hypothesis:
-        """Associate confirmed evidence with a hypothesis."""
+        """Persist an evidence association and update hypothesis status."""
 
-        investigation = self._require_active_investigation(
-            investigation_id
-        )
-
-        hypothesis = self._require_unresolved_hypothesis(
-            investigation_id,
-            hypothesis_id,
-        )
-
-        self._require_confirmed_evidence(
-            investigation_id,
-            evidence_id,
-        )
-
-        if not isinstance(supports, bool):
-            raise InvestigationRuleError(
-                "Evidence association requires a boolean decision."
+        with investigation_unit_of_work(self._session_factory) as work:
+            investigation = self._require_active_investigation(
+                work,
+                investigation_id,
             )
 
-        if (
-            evidence_id in hypothesis.supporting_evidence_ids
-            or evidence_id in hypothesis.contradicting_evidence_ids
-        ):
-            raise InvestigationRuleError(
-                "Evidence is already associated with this hypothesis."
+            hypothesis = self._require_unresolved_hypothesis(
+                work,
+                investigation_id,
+                hypothesis_id,
             )
 
-        data = hypothesis.model_dump()
-
-        if supports:
-            data["supporting_evidence_ids"] = (
-                *hypothesis.supporting_evidence_ids,
-                evidence_id,
-            )
-        else:
-            data["contradicting_evidence_ids"] = (
-                *hypothesis.contradicting_evidence_ids,
+            self._require_confirmed_evidence(
+                work,
+                investigation_id,
                 evidence_id,
             )
 
-        if (
-            data["supporting_evidence_ids"]
-            and not data["contradicting_evidence_ids"]
-        ):
-            data["status"] = HypothesisStatus.SUPPORTED
-        else:
-            data["status"] = HypothesisStatus.UNDER_INVESTIGATION
+            if not isinstance(supports, bool):
+                raise InvestigationRuleError("Evidence association requires a boolean decision.")
 
-        updated = Hypothesis.model_validate(data)
+            if (
+                evidence_id in hypothesis.supporting_evidence_ids
+                or evidence_id in hypothesis.contradicting_evidence_ids
+            ):
+                raise InvestigationRuleError("Evidence is already associated with this hypothesis.")
 
-        self._update_investigation(investigation)
+            updated = work.associations.associate(
+                investigation_id,
+                hypothesis_id,
+                evidence_id,
+                supports,
+            )
 
-        self._hypotheses[hypothesis_id] = updated
+            self._update_investigation(
+                work,
+                investigation,
+            )
 
-        return updated
+            return updated
 
     def resolve_hypothesis(
         self,
@@ -445,65 +497,67 @@ class InvestigationService:
         resolved_by: str,
         resolution_notes: str,
     ) -> Hypothesis:
-        """Finalize a hypothesis using confirmed evidence."""
+        """Persist a documented hypothesis resolution."""
 
-        investigation = self._require_active_investigation(
-            investigation_id
-        )
-
-        hypothesis = self._require_unresolved_hypothesis(
-            investigation_id,
-            hypothesis_id,
-        )
-
-        if status not in (
-            HypothesisStatus.CONFIRMED,
-            HypothesisStatus.ELIMINATED,
-        ):
-            raise InvestigationRuleError(
-                "Invalid hypothesis resolution status."
-            )
-
-        for evidence_id in (
-            *hypothesis.supporting_evidence_ids,
-            *hypothesis.contradicting_evidence_ids,
-        ):
-            self._require_confirmed_evidence(
+        with investigation_unit_of_work(self._session_factory) as work:
+            investigation = self._require_active_investigation(
+                work,
                 investigation_id,
-                evidence_id,
             )
 
-        if status == HypothesisStatus.CONFIRMED and not hypothesis.supporting_evidence_ids:
-            raise InvestigationRuleError(
-                "Confirmation requires supporting evidence."
+            hypothesis = self._require_unresolved_hypothesis(
+                work,
+                investigation_id,
+                hypothesis_id,
             )
 
-        if (
-            status == HypothesisStatus.ELIMINATED
-            and not hypothesis.contradicting_evidence_ids
-        ):
-            raise InvestigationRuleError(
-                "Elimination requires contradicting evidence."
+            if status not in (
+                HypothesisStatus.CONFIRMED,
+                HypothesisStatus.ELIMINATED,
+            ):
+                raise InvestigationRuleError("Invalid hypothesis resolution status.")
+
+            for evidence_id in (
+                *hypothesis.supporting_evidence_ids,
+                *hypothesis.contradicting_evidence_ids,
+            ):
+                self._require_confirmed_evidence(
+                    work,
+                    investigation_id,
+                    evidence_id,
+                )
+
+            if status == HypothesisStatus.CONFIRMED and not hypothesis.supporting_evidence_ids:
+                raise InvestigationRuleError("Confirmation requires supporting evidence.")
+
+            if status == HypothesisStatus.ELIMINATED and not hypothesis.contradicting_evidence_ids:
+                raise InvestigationRuleError("Elimination requires contradicting evidence.")
+
+            data = hypothesis.model_dump()
+
+            data.update(
+                status=status,
+                resolved_by=resolved_by,
+                resolution_notes=resolution_notes,
+                resolved_at=datetime.now(UTC),
             )
 
-        data = hypothesis.model_dump()
+            Hypothesis.model_validate(data)
 
-        data.update(
-            status=status,
-            resolved_by=resolved_by,
-            resolution_notes=resolution_notes,
-            resolved_at=datetime.now(UTC),
-        )
+            resolved = work.hypotheses.resolve(
+                investigation_id,
+                hypothesis_id,
+                status,
+                resolved_by,
+                resolution_notes,
+            )
 
-        updated = Hypothesis.model_validate(data)
+            self._update_investigation(
+                work,
+                investigation,
+            )
 
-        self._update_investigation(investigation)
-
-        self._hypotheses[hypothesis_id] = updated
-
-        return updated
-
-
+            return resolved
 
     def resolve_investigation(
         self,
@@ -512,49 +566,48 @@ class InvestigationService:
         resolution_summary: str,
         resolved_by: str,
     ) -> Investigation:
-        """Resolve an investigation using a confirmed root cause."""
+        """Persist an investigation resolution using a confirmed root cause."""
 
-        investigation = self._require_active_investigation(
-            investigation_id
-        )
-
-        if investigation.status != InvestigationStatus.IN_PROGRESS:
-            raise InvestigationRuleError(
-                "Only active investigations can be resolved."
-            )
-
-        hypothesis = self.get_hypothesis(
-            investigation_id,
-            root_cause_hypothesis_id,
-        )
-
-        if hypothesis.status != HypothesisStatus.CONFIRMED:
-            raise InvestigationRuleError(
-                "Root cause hypothesis must be confirmed."
-            )
-
-        if not hypothesis.supporting_evidence_ids:
-            raise InvestigationRuleError(
-                "Root cause requires confirmed supporting evidence."
-            )
-
-        for evidence_id in (
-            *hypothesis.supporting_evidence_ids,
-            *hypothesis.contradicting_evidence_ids,
-        ):
-            self._require_confirmed_evidence(
+        with investigation_unit_of_work(self._session_factory) as work:
+            investigation = self._require_active_investigation(
+                work,
                 investigation_id,
-                evidence_id,
             )
 
-        return self._update_investigation(
-            investigation,
-            status=InvestigationStatus.RESOLVED,
-            root_cause_hypothesis_id=hypothesis.id,
-            resolution_summary=resolution_summary,
-            resolved_by=resolved_by,
-            resolved_at=datetime.now(UTC),
-        )
+            if investigation.status != InvestigationStatus.IN_PROGRESS:
+                raise InvestigationRuleError("Only active investigations can be resolved.")
+
+            hypothesis = self._get_hypothesis(
+                work,
+                investigation_id,
+                root_cause_hypothesis_id,
+            )
+
+            if hypothesis.status != HypothesisStatus.CONFIRMED:
+                raise InvestigationRuleError("Root cause hypothesis must be confirmed.")
+
+            if not hypothesis.supporting_evidence_ids:
+                raise InvestigationRuleError("Root cause requires confirmed supporting evidence.")
+
+            for evidence_id in (
+                *hypothesis.supporting_evidence_ids,
+                *hypothesis.contradicting_evidence_ids,
+            ):
+                self._require_confirmed_evidence(
+                    work,
+                    investigation_id,
+                    evidence_id,
+                )
+
+            return self._update_investigation(
+                work,
+                investigation,
+                status=InvestigationStatus.RESOLVED,
+                root_cause_hypothesis_id=hypothesis.id,
+                resolution_summary=resolution_summary,
+                resolved_by=resolved_by,
+                resolved_at=datetime.now(UTC),
+            )
 
     def close_investigation(
         self,
@@ -562,16 +615,17 @@ class InvestigationService:
     ) -> Investigation:
         """Close a previously resolved investigation."""
 
-        investigation = self.get_investigation(
-            investigation_id
-        )
-
-        if investigation.status != InvestigationStatus.RESOLVED:
-            raise InvestigationRuleError(
-                "Only resolved investigations can be closed."
+        with investigation_unit_of_work(self._session_factory) as work:
+            investigation = self._get_investigation(
+                work,
+                investigation_id,
             )
 
-        return self._update_investigation(
-            investigation,
-            status=InvestigationStatus.CLOSED,
-        )
+            if investigation.status != InvestigationStatus.RESOLVED:
+                raise InvestigationRuleError("Only resolved investigations can be closed.")
+
+            return self._update_investigation(
+                work,
+                investigation,
+                status=InvestigationStatus.CLOSED,
+            )

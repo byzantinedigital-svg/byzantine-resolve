@@ -79,9 +79,7 @@ def confirmed_root_cause(service, active_investigation):
 
 
 @pytest.fixture
-def resolved_investigation(
-    service, active_investigation, confirmed_root_cause
-):
+def resolved_investigation(service, active_investigation, confirmed_root_cause):
     return service.resolve_investigation(
         investigation_id=active_investigation.id,
         root_cause_hypothesis_id=confirmed_root_cause.id,
@@ -90,19 +88,12 @@ def resolved_investigation(
     )
 
 
-def test_complete_investigation_lifecycle(
-    service, resolved_investigation, confirmed_root_cause
-):
+def test_complete_investigation_lifecycle(service, resolved_investigation, confirmed_root_cause):
     assert resolved_investigation.status == InvestigationStatus.RESOLVED
 
-    assert (
-        resolved_investigation.root_cause_hypothesis_id
-        == confirmed_root_cause.id
-    )
+    assert resolved_investigation.root_cause_hypothesis_id == confirmed_root_cause.id
 
-    closed = service.close_investigation(
-        resolved_investigation.id
-    )
+    closed = service.close_investigation(resolved_investigation.id)
 
     assert closed.status == InvestigationStatus.CLOSED
     assert closed.resolution_summary == "Corrected DNS configuration."
@@ -115,16 +106,12 @@ def test_reject_closing_open_investigation(service, investigation):
         service.close_investigation(investigation.id)
 
 
-def test_reject_closing_active_investigation(
-    service, active_investigation
-):
+def test_reject_closing_active_investigation(service, active_investigation):
     with pytest.raises(InvestigationRuleError):
         service.close_investigation(active_investigation.id)
 
 
-def test_reject_unconfirmed_root_cause(
-    service, active_investigation
-):
+def test_reject_unconfirmed_root_cause(service, active_investigation):
     hypothesis = service.add_hypothesis(
         investigation_id=active_investigation.id,
         title="Possible DNS failure",
@@ -140,9 +127,7 @@ def test_reject_unconfirmed_root_cause(
         )
 
 
-def test_reject_cross_investigation_root_cause(
-    service, confirmed_root_cause
-):
+def test_reject_cross_investigation_root_cause(service, confirmed_root_cause):
     other = service.create_investigation(
         title="Separate case",
         description="Unrelated connectivity issue.",
@@ -170,8 +155,7 @@ def test_reject_cross_investigation_root_cause(
     ],
 )
 def test_reject_missing_resolution_documentation(
-    service, active_investigation, confirmed_root_cause,
-    summary, investigator
+    service, active_investigation, confirmed_root_cause, summary, investigator
 ):
     with pytest.raises(ValidationError):
         service.resolve_investigation(
@@ -181,18 +165,14 @@ def test_reject_missing_resolution_documentation(
             resolved_by=investigator,
         )
 
-    unchanged = service.get_investigation(
-        active_investigation.id
-    )
+    unchanged = service.get_investigation(active_investigation.id)
 
     assert unchanged.status == InvestigationStatus.IN_PROGRESS
     assert unchanged.resolved_at is None
 
 
 @pytest.mark.parametrize("close_first", [True, False])
-def test_reject_finalized_investigation_evidence(
-    service, resolved_investigation, close_first
-):
+def test_reject_finalized_investigation_evidence(service, resolved_investigation, close_first):
     investigation_id = resolved_investigation.id
 
     if close_first:
@@ -209,9 +189,7 @@ def test_reject_finalized_investigation_evidence(
 
 
 @pytest.mark.parametrize("close_first", [True, False])
-def test_reject_finalized_investigation_hypotheses(
-    service, resolved_investigation, close_first
-):
+def test_reject_finalized_investigation_hypotheses(service, resolved_investigation, close_first):
     investigation_id = resolved_investigation.id
 
     if close_first:
@@ -225,9 +203,7 @@ def test_reject_finalized_investigation_hypotheses(
         )
 
 
-def test_reject_reopening_closed_investigation(
-    service, resolved_investigation
-):
+def test_reject_reopening_closed_investigation(service, resolved_investigation):
     investigation_id = resolved_investigation.id
 
     service.close_investigation(investigation_id)
@@ -245,9 +221,7 @@ def test_reject_closing_twice(service, resolved_investigation):
         service.close_investigation(investigation_id)
 
 
-def test_closed_investigation_remains_readable(
-    service, resolved_investigation
-):
+def test_closed_investigation_remains_readable(service, resolved_investigation):
     investigation_id = resolved_investigation.id
 
     service.close_investigation(investigation_id)
@@ -255,15 +229,10 @@ def test_closed_investigation_remains_readable(
     assert len(service.list_evidence(investigation_id)) == 1
     assert len(service.list_hypotheses(investigation_id)) == 1
 
-    assert (
-        service.get_investigation(investigation_id).status
-        == InvestigationStatus.CLOSED
-    )
+    assert service.get_investigation(investigation_id).status == InvestigationStatus.CLOSED
 
 
-def test_conflicting_evidence_requires_review(
-    service, active_investigation
-):
+def test_conflicting_evidence_requires_review(service, active_investigation):
     investigation_id = active_investigation.id
 
     hypothesis = service.add_hypothesis(
@@ -296,9 +265,7 @@ def test_conflicting_evidence_requires_review(
             supports,
         )
 
-    updated = service.get_hypothesis(
-        investigation_id, hypothesis.id
-    )
+    updated = service.get_hypothesis(investigation_id, hypothesis.id)
 
     assert updated.status == HypothesisStatus.UNDER_INVESTIGATION
     assert len(updated.supporting_evidence_ids) == 1

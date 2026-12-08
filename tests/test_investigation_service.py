@@ -97,9 +97,7 @@ def test_missing_evidence(service, investigation):
         service.get_evidence(investigation.id, uuid4())
 
 
-def test_reject_cross_investigation_evidence(
-    service, investigation, evidence
-):
+def test_reject_cross_investigation_evidence(service, investigation, evidence):
     other = service.create_investigation(
         title="Separate investigation",
         description="Unrelated workstation issue.",
@@ -126,9 +124,7 @@ def test_verify_evidence(service, investigation, evidence, status):
     assert updated.status == status
     assert updated.verified_by == "Human investigator"
     assert updated.verified_at is not None
-    assert service.get_evidence(
-        investigation.id, evidence.id
-    ) == updated
+    assert service.get_evidence(investigation.id, evidence.id) == updated
 
 
 def test_reject_ai_evidence_verification(service, investigation):
@@ -169,9 +165,7 @@ def test_reject_reverification(service, investigation, evidence):
         )
 
 
-def test_reject_invalid_verification_status(
-    service, investigation, evidence
-):
+def test_reject_invalid_verification_status(service, investigation, evidence):
     with pytest.raises(InvestigationRuleError):
         service.verify_evidence(
             investigation_id=investigation.id,
@@ -191,9 +185,7 @@ def test_reject_invalid_verification_status(
         ("Human investigator", "   "),
     ],
 )
-def test_reject_missing_verification_details(
-    service, investigation, evidence, verified_by, notes
-):
+def test_reject_missing_verification_details(service, investigation, evidence, verified_by, notes):
     with pytest.raises(ValidationError):
         service.verify_evidence(
             investigation_id=investigation.id,
