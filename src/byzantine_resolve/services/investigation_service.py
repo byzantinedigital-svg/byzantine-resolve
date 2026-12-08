@@ -1,4 +1,4 @@
-"""Service layer for evidence-driven investigations."""
+﻿"""Service layer for evidence-driven investigations."""
 
 from datetime import UTC, datetime
 from uuid import UUID
@@ -478,11 +478,13 @@ class InvestigationService:
                 "Confirmation requires supporting evidence."
             )
 
-        if status == HypothesisStatus.ELIMINATED:
-            if not hypothesis.contradicting_evidence_ids:
-                raise InvestigationRuleError(
-                    "Elimination requires contradicting evidence."
-                )
+        if (
+            status == HypothesisStatus.ELIMINATED
+            and not hypothesis.contradicting_evidence_ids
+        ):
+            raise InvestigationRuleError(
+                "Elimination requires contradicting evidence."
+            )
 
         data = hypothesis.model_dump()
 
