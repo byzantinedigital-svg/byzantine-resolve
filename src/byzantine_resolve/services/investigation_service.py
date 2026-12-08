@@ -473,11 +473,10 @@ class InvestigationService:
                 evidence_id,
             )
 
-        if status == HypothesisStatus.CONFIRMED:
-            if not hypothesis.supporting_evidence_ids:
-                raise InvestigationRuleError(
-                    "Confirmation requires supporting evidence."
-                )
+        if status == HypothesisStatus.CONFIRMED and not hypothesis.supporting_evidence_ids:
+            raise InvestigationRuleError(
+                "Confirmation requires supporting evidence."
+            )
 
         if status == HypothesisStatus.ELIMINATED:
             if not hypothesis.contradicting_evidence_ids:
