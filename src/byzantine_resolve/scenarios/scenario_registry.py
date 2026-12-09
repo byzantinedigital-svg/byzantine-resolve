@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 from types import MappingProxyType
 
+from byzantine_resolve.scenarios.additional import ADDITIONAL_SCENARIOS
 from byzantine_resolve.scenarios.dns_failure import (
     DNS_FAILURE_SCENARIO,
 )
@@ -91,5 +92,5 @@ class ScenarioRegistry:
 
 
 DEFAULT_SCENARIO_REGISTRY = ScenarioRegistry(
-    scenarios=(DNS_FAILURE_SCENARIO,),
+    scenarios=(DNS_FAILURE_SCENARIO, *ADDITIONAL_SCENARIOS),
 )

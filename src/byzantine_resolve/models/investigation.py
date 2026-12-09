@@ -34,13 +34,9 @@ class Investigation(BaseModel):
     evidence_ids: tuple[UUID, ...] = ()
     hypothesis_ids: tuple[UUID, ...] = ()
 
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(UTC)
-    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
-    updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(UTC)
-    )
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     root_cause_hypothesis_id: UUID | None = None
 
@@ -62,28 +58,20 @@ class Investigation(BaseModel):
             self.root_cause_hypothesis_id is not None
             and self.root_cause_hypothesis_id not in self.hypothesis_ids
         ):
-            raise ValueError(
-                "Root cause must reference an investigation hypothesis."
-            )
+            raise ValueError("Root cause must reference an investigation hypothesis.")
 
         if self.updated_at < self.created_at:
-            raise ValueError(
-                "Updated timestamp cannot precede creation."
-            )
+            raise ValueError("Updated timestamp cannot precede creation.")
 
         if self.status in (
             InvestigationStatus.RESOLVED,
             InvestigationStatus.CLOSED,
         ):
             if not self.evidence_ids:
-                raise ValueError(
-                    "Resolution requires evidence."
-                )
+                raise ValueError("Resolution requires evidence.")
 
             if self.root_cause_hypothesis_id is None:
-                raise ValueError(
-                    "Resolution requires a root cause hypothesis."
-                )
+                raise ValueError("Resolution requires a root cause hypothesis.")
 
             if not self.resolution_summary or not self.resolution_summary.strip():
                 raise ValueError("Resolution summary is required.")
@@ -95,13 +83,9 @@ class Investigation(BaseModel):
                 raise ValueError("Resolution timestamp is required.")
 
             if self.resolved_at < self.created_at:
-                raise ValueError(
-                    "Resolution cannot precede creation."
-                )
+                raise ValueError("Resolution cannot precede creation.")
 
             if self.resolved_at > self.updated_at:
-                raise ValueError(
-                    "Resolution cannot follow the last update."
-                )
+                raise ValueError("Resolution cannot follow the last update.")
 
         return self

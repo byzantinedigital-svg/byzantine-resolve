@@ -27,9 +27,7 @@ class Hypothesis(BaseModel):
     supporting_evidence_ids: tuple[UUID, ...] = ()
     contradicting_evidence_ids: tuple[UUID, ...] = ()
 
-    created_at: datetime = Field(
-        default_factory=lambda: datetime.now(UTC)
-    )
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     resolution_notes: str | None = None
     resolved_by: str | None = None
@@ -43,10 +41,7 @@ class Hypothesis(BaseModel):
         contradicting = set(self.contradicting_evidence_ids)
 
         if supporting & contradicting:
-            raise ValueError(
-                "Evidence cannot both support and contradict "
-                "the same hypothesis."
-            )
+            raise ValueError("Evidence cannot both support and contradict the same hypothesis.")
 
         if len(supporting) != len(self.supporting_evidence_ids):
             raise ValueError("Duplicate supporting evidence.")
@@ -54,18 +49,18 @@ class Hypothesis(BaseModel):
         if len(contradicting) != len(self.contradicting_evidence_ids):
             raise ValueError("Duplicate contradicting evidence.")
 
-        if self.status in (
-            HypothesisStatus.SUPPORTED,
-            HypothesisStatus.CONFIRMED,
-        ) and not supporting:
-            raise ValueError(
-                "Supported hypotheses require supporting evidence."
+        if (
+            self.status
+            in (
+                HypothesisStatus.SUPPORTED,
+                HypothesisStatus.CONFIRMED,
             )
+            and not supporting
+        ):
+            raise ValueError("Supported hypotheses require supporting evidence.")
 
         if self.status == HypothesisStatus.ELIMINATED and not contradicting:
-            raise ValueError(
-                "Eliminated hypotheses require contradicting evidence."
-            )
+            raise ValueError("Eliminated hypotheses require contradicting evidence.")
 
         if self.status in (
             HypothesisStatus.CONFIRMED,

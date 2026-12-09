@@ -86,6 +86,9 @@ def test_all_database_tables_exist(engine):
         "evidence",
         "hypotheses",
         "evidence_associations",
+        "scenario_sessions",
+        "scenario_actions",
+        "scenario_hypotheses",
     }
 
 

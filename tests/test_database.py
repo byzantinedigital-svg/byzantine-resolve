@@ -33,9 +33,7 @@ def test_database_connection(engine):
 
 def test_foreign_keys_enabled(engine):
     with engine.connect() as connection:
-        result = connection.exec_driver_sql(
-            "PRAGMA foreign_keys"
-        )
+        result = connection.exec_driver_sql("PRAGMA foreign_keys")
 
         assert result.scalar() == 1
 
@@ -82,54 +80,35 @@ def test_independent_sessions(session_factory):
 
 def test_successful_transaction(engine, session_factory):
     with engine.begin() as connection:
-        connection.exec_driver_sql(
-            "CREATE TABLE records (id INTEGER PRIMARY KEY)"
-        )
+        connection.exec_driver_sql("CREATE TABLE records (id INTEGER PRIMARY KEY)")
 
     with database_session(session_factory) as session:
-        session.execute(
-            text("INSERT INTO records (id) VALUES (1)")
-        )
+        session.execute(text("INSERT INTO records (id) VALUES (1)"))
 
     with database_session(session_factory) as session:
-        result = session.execute(
-            text("SELECT COUNT(*) FROM records")
-        )
+        result = session.execute(text("SELECT COUNT(*) FROM records"))
 
         assert result.scalar() == 1
 
 
-def test_failed_transaction_rolls_back(
-    engine, session_factory
-):
+def test_failed_transaction_rolls_back(engine, session_factory):
     with engine.begin() as connection:
-        connection.exec_driver_sql(
-            "CREATE TABLE records (id INTEGER PRIMARY KEY)"
-        )
+        connection.exec_driver_sql("CREATE TABLE records (id INTEGER PRIMARY KEY)")
 
     with pytest.raises(RuntimeError), database_session(session_factory) as session:
-        session.execute(
-            text("INSERT INTO records (id) VALUES (1)")
-        )
+        session.execute(text("INSERT INTO records (id) VALUES (1)"))
 
         raise RuntimeError("Simulated transaction failure")
 
     with database_session(session_factory) as session:
-        result = session.execute(
-            text("SELECT COUNT(*) FROM records")
-        )
+        result = session.execute(text("SELECT COUNT(*) FROM records"))
 
         assert result.scalar() == 0
 
 
-def test_foreign_key_constraint_enforced(
-    engine, session_factory
-):
+def test_foreign_key_constraint_enforced(engine, session_factory):
     with engine.begin() as connection:
-        connection.exec_driver_sql(
-            "CREATE TABLE investigations "
-            "(id INTEGER PRIMARY KEY)"
-        )
+        connection.exec_driver_sql("CREATE TABLE investigations (id INTEGER PRIMARY KEY)")
 
         connection.exec_driver_sql(
             "CREATE TABLE evidence "
@@ -140,17 +119,10 @@ def test_foreign_key_constraint_enforced(
         )
 
     with pytest.raises(IntegrityError), database_session(session_factory) as session:
-        session.execute(
-            text(
-                "INSERT INTO evidence "
-                "(id, investigation_id) VALUES (1, 999)"
-            )
-        )
+        session.execute(text("INSERT INTO evidence (id, investigation_id) VALUES (1, 999)"))
 
     with database_session(session_factory) as session:
-        result = session.execute(
-            text("SELECT COUNT(*) FROM evidence")
-        )
+        result = session.execute(text("SELECT COUNT(*) FROM evidence"))
 
         assert result.scalar() == 0
 
@@ -163,16 +135,10 @@ def test_database_persistence(tmp_path):
 
     try:
         with first_engine.begin() as connection:
-            connection.exec_driver_sql(
-                "CREATE TABLE records "
-                "(id INTEGER PRIMARY KEY, name TEXT)"
-            )
+            connection.exec_driver_sql("CREATE TABLE records (id INTEGER PRIMARY KEY, name TEXT)")
 
             connection.execute(
-                text(
-                    "INSERT INTO records (id, name) "
-                    "VALUES (:id, :name)"
-                ),
+                text("INSERT INTO records (id, name) VALUES (:id, :name)"),
                 {"id": 1, "name": "DNS investigation"},
             )
     finally:
@@ -184,9 +150,7 @@ def test_database_persistence(tmp_path):
 
     try:
         with second_engine.connect() as connection:
-            result = connection.execute(
-                text("SELECT name FROM records WHERE id = 1")
-            )
+            result = connection.execute(text("SELECT name FROM records WHERE id = 1"))
 
             assert result.scalar() == "DNS investigation"
     finally:

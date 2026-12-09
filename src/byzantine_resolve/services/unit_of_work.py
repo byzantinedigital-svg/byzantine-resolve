@@ -1,4 +1,4 @@
-﻿"""Shared database context for investigation service operations."""
+"""Shared database context for investigation service operations."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager

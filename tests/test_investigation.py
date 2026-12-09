@@ -136,18 +136,14 @@ def test_update_before_creation(investigation_data):
 
 
 def test_resolution_before_creation(resolved_data):
-    resolved_data["resolved_at"] = (
-        resolved_data["created_at"] - timedelta(minutes=1)
-    )
+    resolved_data["resolved_at"] = resolved_data["created_at"] - timedelta(minutes=1)
 
     with pytest.raises(ValidationError):
         Investigation(**resolved_data)
 
 
 def test_resolution_after_update(resolved_data):
-    resolved_data["resolved_at"] = (
-        resolved_data["updated_at"] + timedelta(minutes=1)
-    )
+    resolved_data["resolved_at"] = resolved_data["updated_at"] + timedelta(minutes=1)
 
     with pytest.raises(ValidationError):
         Investigation(**resolved_data)

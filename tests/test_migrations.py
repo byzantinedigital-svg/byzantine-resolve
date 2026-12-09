@@ -17,6 +17,9 @@ EXPECTED_TABLES = {
     "evidence",
     "hypotheses",
     "evidence_associations",
+    "scenario_sessions",
+    "scenario_actions",
+    "scenario_hypotheses",
 }
 
 
@@ -61,7 +64,7 @@ def test_migration_records_revision(migrated_engine):
     with migrated_engine.connect() as connection:
         revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
 
-    assert revision == "10f08353c5ec"
+    assert revision == "ce1101653c8e"
 
 
 def test_migrated_database_integrity(migrated_engine):
@@ -191,7 +194,7 @@ def test_blocked_downgrade_preserves_schema(migration_config):
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
 
-        assert revision == "10f08353c5ec"
+        assert revision == "ce1101653c8e"
     finally:
         engine.dispose()
 

@@ -13,9 +13,7 @@ def create_database_engine(database_url: str) -> Engine:
     url = make_url(database_url)
 
     if url.drivername not in ("sqlite", "sqlite+pysqlite"):
-        raise ValueError(
-            "Only local SQLite databases are permitted."
-        )
+        raise ValueError("Only local SQLite databases are permitted.")
 
     if (
         url.host is not None
@@ -24,16 +22,12 @@ def create_database_engine(database_url: str) -> Engine:
         or url.port is not None
         or url.query
     ):
-        raise ValueError(
-            "Unsupported SQLite connection configuration."
-        )
+        raise ValueError("Unsupported SQLite connection configuration.")
 
     database = url.database
 
     if not database:
-        raise ValueError(
-            "An explicit SQLite database location is required."
-        )
+        raise ValueError("An explicit SQLite database location is required.")
 
     if database == ":memory:":
         engine = create_engine(
@@ -47,9 +41,7 @@ def create_database_engine(database_url: str) -> Engine:
         path = Path(database).resolve()
 
         if database.startswith("file:") or path.drive.startswith("\\\\"):
-            raise ValueError(
-                "Only standard local database paths are permitted."
-            )
+            raise ValueError("Only standard local database paths are permitted.")
 
         path.parent.mkdir(parents=True, exist_ok=True)
 

@@ -707,9 +707,7 @@ def finalize_hypothesis_test_case(
     with database_session(session_factory) as session:
         repository = HypothesisRepository(session)
 
-        root_cause = repository.add(
-            make_hypothesis(investigation_id)
-        )
+        root_cause = repository.add(make_hypothesis(investigation_id))
 
         attach_test_evidence(
             session,
@@ -860,14 +858,15 @@ def test_finalized_case_hypotheses_remain_readable(
     with database_session(session_factory) as session:
         repository = HypothesisRepository(session)
 
-        assert repository.get(
-            investigation.id,
-            original.id,
-        ) == original
-
-        assert original in repository.list_for_investigation(
-            investigation.id
+        assert (
+            repository.get(
+                investigation.id,
+                original.id,
+            )
+            == original
         )
+
+        assert original in repository.list_for_investigation(investigation.id)
 
 
 def test_missing_hypothesis_refresh_rejected(

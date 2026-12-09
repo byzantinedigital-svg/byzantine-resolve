@@ -412,3 +412,59 @@ class EvidenceAssociationRecord(Base):
         default="confirmed",
         server_default="confirmed",
     )
+
+
+class ScenarioSessionRecord(Base):
+    """Pin an investigation to a particular simulation version."""
+
+    __tablename__ = "scenario_sessions"
+    __table_args__ = (CheckConstraint("scenario_version >= 1", name="positive_version"),)
+    investigation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("investigations.id", ondelete="RESTRICT"), primary_key=True
+    )
+    scenario_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    scenario_version: Mapped[int] = mapped_column(nullable=False)
+
+
+class ScenarioActionRecord(Base):
+    """Record a completed action and its same-investigation evidence."""
+
+    __tablename__ = "scenario_actions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["evidence_id", "investigation_id"],
+            ["evidence.id", "evidence.investigation_id"],
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("investigation_id", "sequence"),
+        UniqueConstraint("evidence_id"),
+        CheckConstraint("sequence >= 1", name="positive_sequence"),
+    )
+    investigation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("scenario_sessions.investigation_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    action_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    sequence: Mapped[int] = mapped_column(nullable=False)
+    evidence_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    completed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ScenarioHypothesisRecord(Base):
+    """Stable identity of a predefined hypothesis in a simulation."""
+
+    __tablename__ = "scenario_hypotheses"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["hypothesis_id", "investigation_id"],
+            ["hypotheses.id", "hypotheses.investigation_id"],
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("hypothesis_id"),
+    )
+    investigation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("scenario_sessions.investigation_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    definition_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    hypothesis_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)

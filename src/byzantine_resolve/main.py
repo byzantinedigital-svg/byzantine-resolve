@@ -14,7 +14,6 @@ app = FastAPI(
 )
 
 
-
 @app.get("/")
 def root():
     """Return basic application information."""
