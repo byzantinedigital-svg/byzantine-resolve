@@ -72,7 +72,10 @@ def test_copilot_updates_after_diagnostic(copilot_session):
 
     panel = get_panel(client, path)
 
-    assert "Diagnostic command: ping 192.168.1.1" in panel
+    assert "Diagnostic command: nslookup example.com" in panel
+    assert "Diagnostic command: ping 192.168.1.1" not in panel
+    assert "Recommendation reason: Matches reported symptom keywords." in panel
+    assert "Symptom relevance: 30/40" in panel
     assert "Collected observations: 1" in panel
     assert "Confirmed observations: 0" in panel
     assert "Diagnostic command: ipconfig /all" not in panel

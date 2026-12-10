@@ -9,6 +9,11 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from byzantine_resolve.prioritization import (
+    DiagnosticCandidate,
+    recommend_diagnostic,
+)
+
 
 class DiagnosticOption(BaseModel):
     model_config = ConfigDict(
@@ -41,6 +46,7 @@ class AdvisoryRequest(BaseModel):
     )
 
     question: str = Field(min_length=1, max_length=4000)
+    reported_problem: str = Field(default="", max_length=10000)
     observations: tuple[str, ...] = Field(default=(), max_length=20)
     evidence_context: tuple[ObservationContext, ...] = Field(default=(), max_length=20)
     available_actions: tuple[DiagnosticOption, ...] = Field(default=(), max_length=100)
@@ -58,16 +64,101 @@ class AdvisoryProvider(Protocol):
     def advise(self, request: AdvisoryRequest) -> AdvisoryResponse: ...
 
 
+_SYMPTOM_RULES = (
+    (
+        ("website", "browse", "dns", "name resolution"),
+        ("dns", "nslookup", "resolver"),
+    ),
+    (
+        ("network", "connectivity", "connection"),
+        ("gateway", "connectivity", "ping", "ipconfig"),
+    ),
+    (
+        ("locked", "lockout", "login", "password", "sign in"),
+        ("account", "authentication", "lockout", "login"),
+    ),
+    (
+        ("slow", "memory", "performance", "cpu"),
+        ("memory", "process", "performance", "cpu"),
+    ),
+    (
+        ("suspicious", "privileged", "unauthorized"),
+        ("authentication", "session", "privilege", "audit"),
+    ),
+    (
+        ("phishing", "file access", "email"),
+        ("email", "file", "access", "audit"),
+    ),
+)
+
+
+def symptom_relevance(problem: str, diagnostic: str) -> int:
+    """Score explicit symptom-to-diagnostic keyword matches."""
+
+    problem = problem.casefold()
+    diagnostic = diagnostic.casefold()
+
+    matches = sum(
+        any(word in problem for word in symptoms)
+        and any(word in diagnostic for word in diagnostics)
+        for symptoms, diagnostics in _SYMPTOM_RULES
+    )
+
+    score = matches * 20
+
+    # Prioritize diagnostics addressing a specific reported symptom.
+    browsing_failure = any(
+        phrase in problem
+        for phrase in (
+            "websites will not load",
+            "websites won't load",
+            "cannot browse",
+            "unable to browse",
+            "cannot resolve",
+            "name resolution failure",
+        )
+    )
+
+    dns_diagnostic = any(keyword in diagnostic for keyword in ("dns", "nslookup", "resolver"))
+
+    if browsing_failure and dns_diagnostic:
+        score += 10
+
+    return min(score, 40)
+
+
 class DemoProvider:
     """Deterministic offline guidance; not a generative model."""
 
     def advise(self, request: AdvisoryRequest) -> AdvisoryResponse:
         if request.available_actions:
-            action = request.available_actions[0]
+            candidates = tuple(
+                DiagnosticCandidate(
+                    action_id=option.action_id,
+                    title=option.title,
+                    command=option.command,
+                    relevance=symptom_relevance(
+                        request.reported_problem,
+                        f"{option.title} {option.command}",
+                    ),
+                )
+                for option in request.available_actions
+            )
+
+            action = recommend_diagnostic(candidates)
+            assert action is not None
+
+            reason = (
+                "Matches reported symptom keywords."
+                if action.relevance
+                else "No symptom match; using available diagnostic order."
+            )
 
             guidance = (
                 f"Recommended next action: {action.title}\n"
                 f"Diagnostic command: {action.command}\n"
+                f"Recommendation reason: {reason}\n"
+                f"Symptom relevance: {action.relevance}/40\n"
                 "Review the diagnostic result before drawing conclusions. "
                 "Determine whether the observation supports or contradicts "
                 "an existing hypothesis."
