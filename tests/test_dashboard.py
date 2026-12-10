@@ -107,10 +107,12 @@ def test_dashboard_workflow(tmp_path, monkeypatch):
             )
             assert "&lt;script&gt;" in client.get(path).text
             assert "Root cause: Correct" in client.get(path).text
+            assert "Investigation Copilot" not in client.get(path).text
             assert "Expected evidence links recorded: 1 / 10" in client.get(path).text
             assert post(operation="close").status_code == 303
         finally:
             engine.dispose()
     with TestClient(create_app(url), base_url="http://localhost") as client:
         assert "closed" in client.get(path).text
+        assert "Investigation Copilot" not in client.get(path).text
         assert "100.0%" in client.get(path).text

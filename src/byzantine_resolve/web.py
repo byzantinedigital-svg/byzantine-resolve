@@ -10,6 +10,12 @@ from jinja2 import Environment, select_autoescape
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
+from byzantine_resolve.copilot import (
+    AdvisoryRequest,
+    DemoProvider,
+    DiagnosticOption,
+    ObservationContext,
+)
 from byzantine_resolve.models.enums import EvidenceStatus, HypothesisStatus, InvestigationMode
 from byzantine_resolve.scenarios.scenario_progress import ScenarioProgressError
 from byzantine_resolve.services.evaluation import evaluate
@@ -24,6 +30,7 @@ def dashboard_router(factory):
     router = APIRouter(prefix="/dashboard")
     cases = InvestigationService(factory)
     simulations = ScenarioService(factory)
+    copilot = DemoProvider()
     lock = RLock()
     token = token_urlsafe(32)
     env = Environment(autoescape=select_autoescape(default_for_string=True))
@@ -63,6 +70,30 @@ def dashboard_router(factory):
                 {"id": a.id, "title": a.title, "command": a.command}
                 for a in progress.available_actions()
             ]
+            advisory = None
+            if case.status.value == "in_progress":
+                advisory = copilot.advise(
+                    AdvisoryRequest(
+                        question="Recommend the next diagnostic action.",
+                        observations=tuple(f"{e.title}: {e.status.value}" for e in evidence[:20]),
+                        evidence_context=tuple(
+                            ObservationContext(
+                                title=e.title,
+                                status=e.status.value,
+                            )
+                            for e in evidence[:20]
+                        ),
+                        available_actions=tuple(
+                            DiagnosticOption(
+                                action_id=a["id"],
+                                title=a["title"],
+                                command=a["command"],
+                            )
+                            for a in actions
+                        ),
+                    )
+                )
+
             hints = []
             if case.mode == InvestigationMode.LEARNING:
                 hints = [
@@ -80,6 +111,7 @@ def dashboard_router(factory):
                 actions=actions,
                 evidence=evidence,
                 feedback=feedback,
+                advisory=advisory,
                 hypotheses=hypotheses,
                 hints=hints,
                 percent=progress.completion_percentage,
@@ -199,6 +231,16 @@ overflow-wrap:anywhere;background:#101827;padding:14px;border-radius:6px}progres
 {% else %}<section><h2>{{case.title}}</h2><p>{{case.description}}</p><p>{{case.status.value}} · {{case.mode.value}}</p>
 <label>Diagnostic progress: {{percent}}% <progress max="100" value="{{percent}}"></progress></label>
 {% if case.resolution_summary %}<p>Resolution: {{case.resolution_summary}}</p>{% endif %}</section>
+{% if advisory %}
+<section>
+<h2>Investigation Copilot</h2>
+<small>Offline demo provider | Advisory only</small>
+<pre>{{advisory.guidance}}</pre>
+<p>Collected observations: {{evidence|length}}</p>
+<p>Confirmed observations: {{evidence|selectattr('status.value', 'equalto', 'confirmed')|list|length}}</p>
+<p>All decisions remain under technician control.</p>
+</section>
+{% endif %}
 <div class="grid"><section><h2>Available diagnostics</h2>{% if active %}{% for a in actions %}
 <form method="post">{{hidden('diagnostic')}}<input type="hidden" name="action" value="{{a.id}}">
 <h3>{{a.title}}</h3><pre>{{a.command}}</pre><button>Simulate diagnostic</button></form>{% else %}

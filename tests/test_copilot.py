@@ -3,7 +3,9 @@ from pydantic import ValidationError
 
 from byzantine_resolve.copilot import (
     AdvisoryRequest,
+    AdvisoryResponse,
     DemoProvider,
+    DiagnosticOption,
     preview_redaction,
 )
 
@@ -37,3 +39,43 @@ def test_clean_preview():
 def test_size_limit():
     with pytest.raises(ValueError):
         preview_redaction("x" * 100001)
+
+
+def test_advisory_response_rejects_non_advisory_mode():
+    with pytest.raises(ValidationError):
+        AdvisoryResponse(
+            provider="demo",
+            guidance="Test guidance",
+            advisory_only=False,
+        )
+
+
+def test_demo_recommends_available_diagnostic():
+    request = AdvisoryRequest(
+        question="Why is DNS failing?",
+        available_actions=(
+            DiagnosticOption(
+                action_id="check_dns",
+                title="Test DNS resolution",
+                command="nslookup example.com",
+            ),
+        ),
+    )
+
+    result = DemoProvider().advise(request)
+
+    assert "Test DNS resolution" in result.guidance
+    assert "nslookup example.com" in result.guidance
+    assert result.advisory_only is True
+
+
+def test_demo_handles_no_available_diagnostics():
+    request = AdvisoryRequest(
+        question="What should I do next?",
+        available_actions=(),
+    )
+
+    result = DemoProvider().advise(request)
+
+    assert "No additional diagnostic actions" in result.guidance
+    assert result.advisory_only is True
