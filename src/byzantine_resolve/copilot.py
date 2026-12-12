@@ -15,7 +15,7 @@ from byzantine_resolve.diagnostic_profiles import (
 )
 from byzantine_resolve.prioritization import (
     DiagnosticCandidate,
-    recommend_diagnostic,
+    rank_diagnostics,
 )
 
 
@@ -58,11 +58,23 @@ class AdvisoryRequest(BaseModel):
 
 
 class AdvisoryResponse(BaseModel):
+    """Advisory guidance with optional structured diagnostic recommendations."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     provider: str
     guidance: str
     advisory_only: Literal[True] = True
+
+    recommendation: DiagnosticCandidate | None = None
+    alternatives: tuple[DiagnosticCandidate, ...] = Field(
+        default=(),
+        max_length=99,
+    )
+    recommendation_reason: str = Field(
+        default="",
+        max_length=2000,
+    )
 
 
 class AdvisoryProvider(Protocol):
@@ -79,8 +91,8 @@ _SYMPTOM_RULES = (
         ("gateway", "connectivity", "ping", "ipconfig"),
     ),
     (
-        ("locked", "lockout", "login", "password", "sign in"),
-        ("account", "authentication", "lockout", "login"),
+        ("locked", "lockout", "login", "password", "sign in", "log in"),
+        ("account", "authentication", "lockout", "login", "sign in", "log in"),
     ),
     (
         ("slow", "memory", "performance", "cpu"),
@@ -100,8 +112,8 @@ _SYMPTOM_RULES = (
 def symptom_relevance(problem: str, diagnostic: str) -> int:
     """Score explicit symptom-to-diagnostic keyword matches."""
 
-    problem = problem.casefold()
-    diagnostic = diagnostic.casefold()
+    problem = problem.casefold().replace("-", " ")
+    diagnostic = diagnostic.casefold().replace("-", " ")
 
     matches = sum(
         any(word in problem for word in symptoms)
@@ -144,6 +156,10 @@ class DemoProvider:
             if option.action_id not in completed
         )
 
+        recommendation = None
+        alternatives = ()
+        reason = ""
+
         if remaining_actions:
             candidates = []
 
@@ -168,8 +184,11 @@ class DemoProvider:
                     )
                 )
 
-            action = recommend_diagnostic(tuple(candidates))
-            assert action is not None
+            ranked = rank_diagnostics(tuple(candidates))
+            recommendation = ranked[0]
+            alternatives = ranked[1:]
+
+            action = recommendation
 
             reason = (
                 "Matches reported symptom keywords." if action.relevance else "No symptom match."
@@ -227,7 +246,11 @@ class DemoProvider:
         return AdvisoryResponse(
             provider="demo",
             guidance=f"{guidance}\nDo not treat this advisory as verified evidence.",
+            recommendation=recommendation,
+            alternatives=alternatives,
+            recommendation_reason=reason,
         )
+
 
 @dataclass(frozen=True)
 class RedactionPreview:

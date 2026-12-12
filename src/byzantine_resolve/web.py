@@ -217,7 +217,120 @@ button{background:#b4dcff;color:#142438;cursor:pointer;font-weight:600}input,sel
 background:#101827;color:#fff;max-width:100%}label{display:block;margin:8px 0}pre{white-space:pre-wrap;
 overflow-wrap:anywhere;background:#101827;padding:14px;border-radius:6px}progress{width:100%}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px}
-</style></head><body><header><small>BYZANTINE DIGITAL / LOCAL LAB</small><h1>Byzantine Resolve</h1>
+
+
+/* Diagnostic recommendation transparency */
+
+.recommendation-card {
+    background: #142235;
+    border: 1px solid #426b94;
+    border-left: 4px solid #79b8ff;
+    border-radius: 10px;
+    padding: 20px;
+    margin: 18px 0;
+}
+
+.recommendation-card > small {
+    color: #9ed7ff;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+}
+
+.recommendation-card h3 {
+    margin: 16px 0 10px;
+}
+
+.recommendation-card p {
+    color: #b3c5d9;
+    line-height: 1.6;
+}
+
+.priority-score {
+    color: #9ed7ff;
+    font-size: 32px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    margin: 12px 0;
+}
+
+.recommendation-card progress,
+.alternative-diagnostic progress {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 100%;
+    height: 8px;
+    border: none;
+    border-radius: 6px;
+    background: #34465c;
+    overflow: hidden;
+}
+
+.recommendation-card progress::-webkit-progress-bar,
+.alternative-diagnostic progress::-webkit-progress-bar {
+    background: #34465c;
+    border-radius: 6px;
+}
+
+.recommendation-card progress::-webkit-progress-value {
+    background: #79b8ff;
+    border-radius: 6px;
+}
+
+.recommendation-card progress::-moz-progress-bar {
+    background: #79b8ff;
+    border-radius: 6px;
+}
+
+.recommendation-card label {
+    color: #b3c5d9;
+    font-size: 14px;
+    margin: 14px 0;
+}
+
+.recommendation-card label progress {
+    display: block;
+    margin-top: 6px;
+}
+
+.recommendation-card pre {
+    color: #a5e6b5;
+    border: 1px solid #34465c;
+    font-size: 14px;
+}
+
+.alternative-diagnostic {
+    background: #142235;
+    border: 1px solid #34465c;
+    border-radius: 8px;
+    padding: 14px;
+    margin: 10px 0;
+}
+
+.alternative-diagnostic p {
+    margin: 0 0 8px;
+    overflow-wrap: anywhere;
+}
+
+.alternative-diagnostic progress::-webkit-progress-value {
+    background: #5687b5;
+    border-radius: 6px;
+}
+
+.alternative-diagnostic progress::-moz-progress-bar {
+    background: #5687b5;
+    border-radius: 6px;
+}
+
+section details {
+    margin: 18px 0;
+}
+
+section details summary {
+    color: #9ed7ff;
+    cursor: pointer;
+    font-weight: 600;
+}</style></head><body><header><small>BYZANTINE DIGITAL / LOCAL LAB</small><h1>Byzantine Resolve</h1>
 <p>IT &amp; Security Copilot · Simulation only · Cloud and live commands disabled</p>
 <a href="/dashboard">Investigation history</a></header><main>
 {% macro hidden(operation) %}<input type="hidden" name="token" value="{{token}}">
@@ -237,7 +350,80 @@ overflow-wrap:anywhere;background:#101827;padding:14px;border-radius:6px}progres
 <section>
 <h2>Investigation Copilot</h2>
 <small>Offline demo provider | Advisory only</small>
-<pre>{{advisory.guidance}}</pre>
+
+{% if advisory.recommendation %}
+<div class="recommendation-card">
+    <small>RECOMMENDED NEXT ACTION</small>
+    <h3>{{ advisory.recommendation.title }}</h3>
+
+    <div class="priority-score">
+        {{ advisory.recommendation.score }}/100
+    </div>
+
+    <progress max="100"
+        value="{{ advisory.recommendation.score }}"
+        aria-label="Diagnostic priority score">
+    </progress>
+
+    <p>{{ advisory.recommendation_reason }}</p>
+
+    <h3>Suggested diagnostic command</h3>
+    <pre>{{ advisory.recommendation.command }}</pre>
+
+    <h3>Scoring breakdown</h3>
+
+    <label>Symptom relevance:
+        {{ advisory.recommendation.relevance }}/40
+        <progress max="40"
+            value="{{ advisory.recommendation.relevance }}">
+        </progress>
+    </label>
+
+    <label>Information value:
+        {{ advisory.recommendation.information_value }}/30
+        <progress max="30"
+            value="{{ advisory.recommendation.information_value }}">
+        </progress>
+    </label>
+
+    <label>Evidence gaps:
+        {{ advisory.recommendation.evidence_gap }}/20
+        <progress max="20"
+            value="{{ advisory.recommendation.evidence_gap }}">
+        </progress>
+    </label>
+
+    <label>Efficiency:
+        {{ advisory.recommendation.efficiency }}/10
+        <progress max="10"
+            value="{{ advisory.recommendation.efficiency }}">
+        </progress>
+    </label>
+</div>
+
+{% if advisory.alternatives %}
+<h3>Ranked alternative diagnostics</h3>
+
+{% for alternative in advisory.alternatives %}
+<div class="alternative-diagnostic">
+    <p>
+        <strong>{{ loop.index + 1 }}. {{ alternative.title }}</strong>
+        — {{ alternative.score }}/100
+    </p>
+    <progress max="100"
+        value="{{ alternative.score }}"
+        aria-label="Alternative diagnostic priority">
+    </progress>
+</div>
+{% endfor %}
+{% endif %}
+{% endif %}
+
+<details open>
+    <summary>Full advisory guidance</summary>
+    <pre>{{advisory.guidance}}</pre>
+</details>
+
 <p>Collected observations: {{evidence|length}}</p>
 <p>Confirmed observations: {{evidence|selectattr('status.value', 'equalto', 'confirmed')|list|length}}</p>
 <p>All decisions remain under technician control.</p>

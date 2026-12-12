@@ -171,3 +171,205 @@ def test_dashboard_passes_completed_history(copilot_session, monkeypatch):
 
     assert "test_alternate_dns" in available_ids
     assert not available_ids.intersection(captured[-1].completed_action_ids)
+
+
+def test_dashboard_renders_structured_recommendation(copilot_session):
+    client, token = copilot_session
+    path = start_case(client, token)
+    panel = get_panel(client, path)
+
+    assert 'class="recommendation-card"' in panel
+    assert "RECOMMENDED NEXT ACTION" in panel
+    assert 'class="priority-score"' in panel
+    assert "Suggested diagnostic command" in panel
+    assert "<pre>ipconfig /all</pre>" in panel
+    assert 'aria-label="Diagnostic priority score"' in panel
+
+
+def test_dashboard_renders_scoring_breakdown(copilot_session):
+    client, token = copilot_session
+    path = start_case(client, token)
+    panel = get_panel(client, path)
+
+    assert "Scoring breakdown" in panel
+    assert "Symptom relevance:" in panel
+    assert "Information value:" in panel
+    assert "Evidence gaps:" in panel
+    assert "Efficiency:" in panel
+
+    for maximum in (40, 30, 20, 10):
+        assert f'<progress max="{maximum}"' in panel
+
+
+def test_dashboard_renders_ranked_alternatives(copilot_session):
+    client, token = copilot_session
+    path = start_case(client, token)
+
+    response = client.post(
+        path,
+        data={
+            "token": token,
+            "operation": "diagnostic",
+            "action": "check_ip",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    panel = get_panel(client, path)
+
+    assert "Ranked alternative diagnostics" in panel
+    assert 'class="alternative-diagnostic"' in panel
+    assert 'aria-label="Alternative diagnostic priority"' in panel
+
+
+def test_dashboard_preserves_full_advisory_guidance(copilot_session):
+    client, token = copilot_session
+    path = start_case(client, token)
+    panel = get_panel(client, path)
+
+    assert "<details open>" in panel
+    assert "<summary>Full advisory guidance</summary>" in panel
+    assert "Do not treat this advisory as verified evidence." in panel
+    assert "All decisions remain under technician control." in panel
+
+
+def test_dashboard_recommendations_do_not_confirm_evidence(copilot_session):
+    client, token = copilot_session
+    path = start_case(client, token)
+
+    for _ in range(3):
+        panel = get_panel(client, path)
+
+        assert "Collected observations: 0" in panel
+        assert "Confirmed observations: 0" in panel
+        assert "Advisory only" in panel
+
+    assert "0.0%" in client.get(path).text
+
+
+def test_dashboard_hides_recommendations_after_completion(copilot_session):
+    client, token = copilot_session
+    path = start_case(client, token)
+
+    for action in (
+        "check_ip",
+        "ping_gateway",
+        "ping_external",
+        "test_dns",
+        "test_alternate_dns",
+        "compare_configuration",
+    ):
+        response = client.post(
+            path,
+            data={
+                "token": token,
+                "operation": "diagnostic",
+                "action": action,
+            },
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+
+    panel = get_panel(client, path)
+
+    assert 'class="recommendation-card"' not in panel
+    assert 'class="alternative-diagnostic"' not in panel
+    assert "Ranked alternative diagnostics" not in panel
+    assert "No additional diagnostic actions" in panel
+    assert "Advisory only" in panel
+
+def test_structured_recommendations_exclude_locked_actions(copilot_session):
+    client, token = copilot_session
+    path = start_case(client, token)
+    panel = get_panel(client, path)
+
+    assert "ping 192.168.1.1" not in panel
+    assert "compare_configuration" not in panel
+    assert "Compare configuration" not in panel
+    assert "Ranked alternative diagnostics" not in panel
+
+
+def test_structured_recommendations_escape_html(
+    copilot_session, monkeypatch
+):
+    from byzantine_resolve.copilot import AdvisoryResponse, DemoProvider
+    from byzantine_resolve.prioritization import DiagnosticCandidate
+
+    payload = "<script>alert(1)</script>"
+
+    def malicious_advice(self, request):
+        candidate = DiagnosticCandidate(
+            action_id="test_html",
+            title=payload,
+            command=payload,
+            relevance=20,
+            information_value=20,
+            evidence_gap=20,
+            efficiency=10,
+        )
+
+        return AdvisoryResponse(
+            provider="demo",
+            guidance=payload,
+            recommendation=candidate,
+            alternatives=(candidate,),
+            recommendation_reason=payload,
+        )
+
+    monkeypatch.setattr(DemoProvider, "advise", malicious_advice)
+
+    client, token = copilot_session
+    path = start_case(client, token)
+    panel = get_panel(client, path)
+
+    assert payload not in panel
+    assert panel.count("&lt;script&gt;alert(1)&lt;/script&gt;") >= 5
+
+
+def test_dashboard_preserves_content_security_policy(copilot_session):
+    client, token = copilot_session
+    path = start_case(client, token)
+
+    response = client.get(path)
+
+    assert response.status_code == 200
+
+    policy = response.headers["content-security-policy"]
+
+    assert "default-src 'none'" in policy
+    assert "form-action 'self'" in policy
+    assert "frame-ancestors 'none'" in policy
+    assert "base-uri 'none'" in policy
+    assert "script-src" not in policy
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_recommendation_panel_contains_no_execution_controls(
+    copilot_session,
+):
+    client, token = copilot_session
+    path = start_case(client, token)
+    panel = get_panel(client, path)
+
+    assert "<script" not in panel.lower()
+    assert "<form" not in panel.lower()
+    assert "<button" not in panel.lower()
+    assert "onclick=" not in panel.lower()
+    assert "Advisory only" in panel
+
+
+def test_structured_recommendations_hide_scenario_answers(
+    copilot_session,
+):
+    client, token = copilot_session
+    path = start_case(client, token, mode="professional")
+    panel = get_panel(client, path)
+
+    assert "expected_root_cause_id" not in panel
+    assert "Configuration match: No" not in panel
+    assert "Root cause: Correct" not in panel
+    assert "Investigation feedback" not in panel
+    assert "Advisory only" in panel
