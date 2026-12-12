@@ -76,6 +76,7 @@ def dashboard_router(factory):
                     AdvisoryRequest(
                         question="Recommend the next diagnostic action.",
                         reported_problem=case.description,
+                        completed_action_ids=progress.completed_action_ids,
                         observations=tuple(f"{e.title}: {e.status.value}" for e in evidence[:20]),
                         evidence_context=tuple(
                             ObservationContext(

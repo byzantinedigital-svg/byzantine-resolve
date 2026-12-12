@@ -114,3 +114,60 @@ def test_copilot_completed_diagnostics(copilot_session):
     assert "Confirmed observations: 0" in panel
     assert "Diagnostic command:" not in panel
     assert "100.0%" in client.get(path).text
+
+
+def test_dashboard_initial_priority_score(copilot_session):
+    client, token = copilot_session
+    path = start_case(client, token)
+    panel = get_panel(client, path)
+
+    assert "Diagnostic priority score:" in panel
+    assert "Evidence gaps: 20/20" in panel
+    assert "Information value: 25/30" in panel
+    assert "Efficiency: 10/10" in panel
+
+
+def test_dashboard_passes_completed_history(copilot_session, monkeypatch):
+    from byzantine_resolve.copilot import DemoProvider
+
+    captured = []
+    original_advise = DemoProvider.advise
+
+    def capture_advise(self, request):
+        captured.append(request)
+        return original_advise(self, request)
+
+    monkeypatch.setattr(DemoProvider, "advise", capture_advise)
+
+    client, token = copilot_session
+    path = start_case(client, token)
+
+    get_panel(client, path)
+
+    assert captured[-1].completed_action_ids == ()
+
+    for action in ("check_ip", "ping_gateway", "ping_external", "test_dns"):
+        response = client.post(
+            path,
+            data={
+                "token": token,
+                "operation": "diagnostic",
+                "action": action,
+            },
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+
+    get_panel(client, path)
+
+    assert captured[-1].completed_action_ids == (
+        "check_ip",
+        "ping_gateway",
+        "ping_external",
+        "test_dns",
+    )
+
+    available_ids = {action.action_id for action in captured[-1].available_actions}
+
+    assert "test_alternate_dns" in available_ids
+    assert not available_ids.intersection(captured[-1].completed_action_ids)

@@ -9,6 +9,10 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from byzantine_resolve.diagnostic_profiles import (
+    evidence_gap_score,
+    get_diagnostic_profile,
+)
 from byzantine_resolve.prioritization import (
     DiagnosticCandidate,
     recommend_diagnostic,
@@ -50,6 +54,7 @@ class AdvisoryRequest(BaseModel):
     observations: tuple[str, ...] = Field(default=(), max_length=20)
     evidence_context: tuple[ObservationContext, ...] = Field(default=(), max_length=20)
     available_actions: tuple[DiagnosticOption, ...] = Field(default=(), max_length=100)
+    completed_action_ids: tuple[str, ...] = Field(default=(), max_length=100)
 
 
 class AdvisoryResponse(BaseModel):
@@ -131,27 +136,47 @@ class DemoProvider:
     """Deterministic offline guidance; not a generative model."""
 
     def advise(self, request: AdvisoryRequest) -> AdvisoryResponse:
-        if request.available_actions:
-            candidates = tuple(
-                DiagnosticCandidate(
-                    action_id=option.action_id,
-                    title=option.title,
-                    command=option.command,
-                    relevance=symptom_relevance(
-                        request.reported_problem,
-                        f"{option.title} {option.command}",
-                    ),
-                )
-                for option in request.available_actions
-            )
+        completed = set(request.completed_action_ids)
 
-            action = recommend_diagnostic(candidates)
+        remaining_actions = tuple(
+            option
+            for option in request.available_actions
+            if option.action_id not in completed
+        )
+
+        if remaining_actions:
+            candidates = []
+
+            for option in remaining_actions:
+                profile = get_diagnostic_profile(option.action_id)
+
+                candidates.append(
+                    DiagnosticCandidate(
+                        action_id=option.action_id,
+                        title=option.title,
+                        command=option.command,
+                        relevance=symptom_relevance(
+                            request.reported_problem,
+                            f"{option.title} {option.command}",
+                        ),
+                        information_value=(profile.information_value if profile else 0),
+                        evidence_gap=evidence_gap_score(
+                            option.action_id,
+                            request.completed_action_ids,
+                        ),
+                        efficiency=profile.efficiency if profile else 0,
+                    )
+                )
+
+            action = recommend_diagnostic(tuple(candidates))
             assert action is not None
 
             reason = (
-                "Matches reported symptom keywords."
-                if action.relevance
-                else "No symptom match; using available diagnostic order."
+                "Matches reported symptom keywords." if action.relevance else "No symptom match."
+            )
+            reason += (
+                " Ranked using symptom relevance, diagnostic information "
+                "value, investigation coverage, and efficiency."
             )
 
             guidance = (
@@ -159,6 +184,8 @@ class DemoProvider:
                 f"Diagnostic command: {action.command}\n"
                 f"Recommendation reason: {reason}\n"
                 f"Symptom relevance: {action.relevance}/40\n"
+                f"Diagnostic priority score: {action.score}/100\n"
+                f"Scoring breakdown: {action.explanation}\n"
                 "Review the diagnostic result before drawing conclusions. "
                 "Determine whether the observation supports or contradicts "
                 "an existing hypothesis."
@@ -201,7 +228,6 @@ class DemoProvider:
             provider="demo",
             guidance=f"{guidance}\nDo not treat this advisory as verified evidence.",
         )
-
 
 @dataclass(frozen=True)
 class RedactionPreview:
