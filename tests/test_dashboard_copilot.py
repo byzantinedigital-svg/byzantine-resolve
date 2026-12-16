@@ -373,3 +373,117 @@ def test_structured_recommendations_hide_scenario_answers(
     assert "Root cause: Correct" not in panel
     assert "Investigation feedback" not in panel
     assert "Advisory only" in panel
+
+
+def test_dashboard_authorizes_before_provider_invocation(
+    copilot_session, monkeypatch
+):
+    from byzantine_resolve import advisory_gateway
+
+    events = []
+    original_authorize = advisory_gateway.authorize_provider
+    original_advise = advisory_gateway.DemoProvider.advise
+
+    def capture_authorization(provider, settings):
+        events.append("authorization")
+        return original_authorize(provider, settings)
+
+    def capture_provider(self, request):
+        events.append("provider")
+        return original_advise(self, request)
+
+    monkeypatch.setattr(
+        advisory_gateway,
+        "authorize_provider",
+        capture_authorization,
+    )
+    monkeypatch.setattr(
+        advisory_gateway.DemoProvider,
+        "advise",
+        capture_provider,
+    )
+
+    client, token = copilot_session
+    path = start_case(client, token)
+    events.clear()
+
+    panel = get_panel(client, path)
+
+    assert events == ["authorization", "provider"]
+    assert "Advisory only" in panel
+
+
+def test_dashboard_uses_centralized_security_settings(
+    copilot_session, monkeypatch
+):
+    from byzantine_resolve import advisory_gateway
+    from byzantine_resolve.config import settings
+
+    captured = []
+    original_authorize = advisory_gateway.authorize_provider
+
+    def capture_authorization(provider, configuration):
+        captured.append((provider, configuration))
+        return original_authorize(provider, configuration)
+
+    monkeypatch.setattr(
+        advisory_gateway,
+        "authorize_provider",
+        capture_authorization,
+    )
+
+    client, token = copilot_session
+    path = start_case(client, token)
+    captured.clear()
+
+    get_panel(client, path)
+
+    assert len(captured) == 1
+    provider, configuration = captured[0]
+
+    assert provider == "demo"
+    assert configuration is settings
+    assert configuration.local_only is True
+    assert configuration.cloud_ai_enabled is False
+    assert configuration.command_execution_enabled is False
+    assert configuration.host == "127.0.0.1"
+
+
+def test_dashboard_authorization_denial_prevents_provider(
+    copilot_session, monkeypatch
+):
+    from unittest.mock import Mock
+
+    from byzantine_resolve import advisory_gateway
+    from byzantine_resolve.provider_authorization import (
+        ProviderAuthorizationError,
+    )
+
+    client, token = copilot_session
+    path = start_case(client, token)
+
+    deny = Mock(
+        side_effect=ProviderAuthorizationError(
+            "Simulated authorization denial."
+        )
+    )
+    provider = Mock()
+
+    monkeypatch.setattr(
+        advisory_gateway,
+        "authorize_provider",
+        deny,
+    )
+    monkeypatch.setattr(
+        advisory_gateway,
+        "DemoProvider",
+        provider,
+    )
+
+    with pytest.raises(ProviderAuthorizationError):
+        client.get(path)
+
+    deny.assert_called_once()
+    provider.assert_not_called()
+
+    assert client.get("/dashboard").status_code == 200

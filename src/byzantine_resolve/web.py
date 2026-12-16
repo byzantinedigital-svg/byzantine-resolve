@@ -10,9 +10,10 @@ from jinja2 import Environment, select_autoescape
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
+from byzantine_resolve.advisory_gateway import AdvisoryGateway
+from byzantine_resolve.config import Settings
 from byzantine_resolve.copilot import (
     AdvisoryRequest,
-    DemoProvider,
     DiagnosticOption,
     ObservationContext,
 )
@@ -26,11 +27,11 @@ from byzantine_resolve.services.investigation_service import (
 from byzantine_resolve.services.scenario_service import ScenarioService
 
 
-def dashboard_router(factory):
+def dashboard_router(factory, settings: Settings):
     router = APIRouter(prefix="/dashboard")
     cases = InvestigationService(factory)
     simulations = ScenarioService(factory)
-    copilot = DemoProvider()
+    copilot = AdvisoryGateway(settings)
     lock = RLock()
     token = token_urlsafe(32)
     env = Environment(autoescape=select_autoescape(default_for_string=True))
