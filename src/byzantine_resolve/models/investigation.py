@@ -9,6 +9,7 @@ from byzantine_resolve.models.enums import (
     InvestigationCategory,
     InvestigationMode,
     InvestigationStatus,
+    InvestigationType,
     Severity,
 )
 
@@ -22,11 +23,11 @@ class Investigation(BaseModel):
     )
 
     id: UUID = Field(default_factory=uuid4)
-
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(min_length=1, max_length=10000)
 
     category: InvestigationCategory
+    investigation_type: InvestigationType = InvestigationType.LEGACY
     mode: InvestigationMode = InvestigationMode.LEARNING
     status: InvestigationStatus = InvestigationStatus.OPEN
     severity: Severity = Severity.MEDIUM

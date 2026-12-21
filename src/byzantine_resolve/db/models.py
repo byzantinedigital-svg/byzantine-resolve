@@ -36,6 +36,10 @@ class InvestigationRecord(Base):
             name="valid_category",
         ),
         CheckConstraint(
+    "investigation_type IN ('legacy', 'simulation', 'custom')",
+    name="valid_investigation_type",
+),
+        CheckConstraint(
             "mode IN ('learning', 'professional')",
             name="valid_mode",
         ),
@@ -95,6 +99,13 @@ class InvestigationRecord(Base):
         nullable=False,
         index=True,
     )
+
+    investigation_type: Mapped[str] = mapped_column(
+    String(20),
+    nullable=False,
+    default="legacy",
+    server_default="legacy",
+)
 
     mode: Mapped[str] = mapped_column(
         String(20),

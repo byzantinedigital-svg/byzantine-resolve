@@ -15,6 +15,7 @@ from byzantine_resolve.models.enums import (
     InvestigationCategory,
     InvestigationMode,
     InvestigationStatus,
+    InvestigationType,
     Severity,
 )
 from byzantine_resolve.models.evidence import Evidence
@@ -74,10 +75,10 @@ class InvestigationService:
             title=title,
             description=description,
             category=category,
+            investigation_type=InvestigationType.CUSTOM,
             mode=mode,
             severity=severity,
         )
-
         with investigation_unit_of_work(self._session_factory) as work:
             return work.investigations.add(investigation)
 

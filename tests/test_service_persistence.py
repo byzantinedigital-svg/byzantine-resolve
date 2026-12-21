@@ -12,7 +12,9 @@ from byzantine_resolve.models.enums import (
     EvidenceStatus,
     HypothesisStatus,
     InvestigationCategory,
+    InvestigationMode,
     InvestigationStatus,
+    InvestigationType,
 )
 from byzantine_resolve.services.investigation_service import (
     InvestigationService,
@@ -51,7 +53,11 @@ def test_complete_investigation_survives_restart(
             title="DNS resolution failure",
             description="User cannot resolve domain names.",
             category=InvestigationCategory.IT_SUPPORT,
+            mode=InvestigationMode.PROFESSIONAL,
         )
+
+        assert investigation.investigation_type == InvestigationType.CUSTOM
+        assert investigation.mode == InvestigationMode.PROFESSIONAL
 
         service.start_investigation(investigation.id)
 
@@ -102,6 +108,7 @@ def test_complete_investigation_survives_restart(
         closed = service.close_investigation(investigation.id)
 
         assert closed.status == InvestigationStatus.CLOSED
+        assert closed.investigation_type == InvestigationType.CUSTOM
 
     finally:
         first_engine.dispose()
@@ -130,6 +137,10 @@ def test_complete_investigation_survives_restart(
         assert restored_hypothesis == confirmed
 
         assert restored.status == InvestigationStatus.CLOSED
+
+        assert restored.investigation_type == InvestigationType.CUSTOM
+
+        assert restored.mode == InvestigationMode.PROFESSIONAL
 
         assert restored.root_cause_hypothesis_id == hypothesis.id
 

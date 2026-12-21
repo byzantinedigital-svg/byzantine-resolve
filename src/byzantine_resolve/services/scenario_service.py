@@ -12,7 +12,12 @@ from byzantine_resolve.db.models import (
     ScenarioSessionRecord,
 )
 from byzantine_resolve.db.session import database_session
-from byzantine_resolve.models.enums import EvidenceSource, InvestigationMode, InvestigationStatus
+from byzantine_resolve.models.enums import (
+    EvidenceSource,
+    InvestigationMode,
+    InvestigationStatus,
+    InvestigationType,
+)
 from byzantine_resolve.models.evidence import Evidence
 from byzantine_resolve.models.hypothesis import Hypothesis
 from byzantine_resolve.models.investigation import Investigation
@@ -39,10 +44,11 @@ class ScenarioService:
             session.execute(text("BEGIN IMMEDIATE"))
             work = InvestigationUnitOfWork(session)
             investigation = work.investigations.add(
-                Investigation(
+                 Investigation(
                     title=scenario.title,
                     description=scenario.initial_report,
                     category=scenario.category,
+                    investigation_type=InvestigationType.SIMULATION,
                     severity=scenario.severity,
                     mode=mode,
                     status=InvestigationStatus.IN_PROGRESS,

@@ -59,12 +59,19 @@ def migrated_engine(migration_config):
 def test_migration_creates_all_tables(migrated_engine):
     assert set(inspect(migrated_engine).get_table_names()) == EXPECTED_TABLES
 
+    columns = {
+        column["name"]
+        for column in inspect(migrated_engine).get_columns("investigations")
+    }
+
+    assert "investigation_type" in columns
+
 
 def test_migration_records_revision(migrated_engine):
     with migrated_engine.connect() as connection:
         revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
 
-    assert revision == "ce1101653c8e"
+    assert revision == "d86d30049e22"
 
 
 def test_migrated_database_integrity(migrated_engine):
@@ -189,12 +196,19 @@ def test_blocked_downgrade_preserves_schema(migration_config):
     try:
         assert set(inspect(engine).get_table_names()) == EXPECTED_TABLES
 
+        columns = {
+            column["name"]
+            for column in inspect(engine).get_columns("investigations")
+        }
+
+        assert "investigation_type" in columns
+
         with engine.connect() as connection:
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
 
-        assert revision == "ce1101653c8e"
+        assert revision == "d86d30049e22"
     finally:
         engine.dispose()
 
@@ -251,5 +265,116 @@ def test_blocked_downgrade_preserves_records(migration_config):
             assert stored.title == "Downgrade protection test"
             assert stored.status == "open"
             assert stored.severity == "high"
+    finally:
+        engine.dispose()
+
+
+def test_investigation_type_migration_backfill(migration_config):
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    config, database_url = migration_config
+
+    command.upgrade(config, "ce1101653c8e")
+
+    engine = create_database_engine(database_url)
+
+    learning_id = uuid4().hex
+    professional_id = uuid4().hex
+    legacy_id = uuid4().hex
+    now = datetime.now(UTC).isoformat()
+
+    try:
+        with engine.begin() as connection:
+            for case_id, title, mode in (
+                (learning_id, "Learning simulation", "learning"),
+                (professional_id, "Professional simulation", "professional"),
+                (legacy_id, "Legacy investigation", "professional"),
+            ):
+                connection.execute(
+                    text(
+                        """
+                        INSERT INTO investigations (
+                            id, title, description, category,
+                            mode, status, severity,
+                            created_at, updated_at
+                        )
+                        VALUES (
+                            :id, :title, :description, :category,
+                            :mode, :status, :severity,
+                            :created_at, :updated_at
+                        )
+                        """
+                    ),
+                    {
+                        "id": case_id,
+                        "title": title,
+                        "description": "Historical investigation.",
+                        "category": "it_support",
+                        "mode": mode,
+                        "status": "open",
+                        "severity": "medium",
+                        "created_at": now,
+                        "updated_at": now,
+                    },
+                )
+
+            for case_id in (learning_id, professional_id):
+                connection.execute(
+                    text(
+                        """
+                        INSERT INTO scenario_sessions (
+                            investigation_id,
+                            scenario_id,
+                            scenario_version
+                        )
+                        VALUES (:id, 'dns_failure', 1)
+                        """
+                    ),
+                    {"id": case_id},
+                )
+
+        command.upgrade(config, "head")
+
+        with engine.connect() as connection:
+            records = connection.execute(
+                text(
+                    """
+                    SELECT id, investigation_type
+                    FROM investigations
+                    """
+                )
+            ).all()
+
+            classifications = dict(records)
+
+            assert classifications == {
+                learning_id: "simulation",
+                professional_id: "simulation",
+                legacy_id: "legacy",
+            }
+
+            scenario_ids = connection.execute(
+                text(
+                    """
+                    SELECT investigation_id
+                    FROM scenario_sessions
+                    """
+                )
+            ).scalars().all()
+
+            assert set(scenario_ids) == {
+                learning_id,
+                professional_id,
+            }
+
+            assert connection.execute(
+                text("PRAGMA integrity_check")
+            ).scalar_one() == "ok"
+
+            assert connection.execute(
+                text("PRAGMA foreign_key_check")
+            ).all() == []
+
     finally:
         engine.dispose()

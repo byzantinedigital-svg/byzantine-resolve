@@ -29,3 +29,46 @@ New sessions persist stable hypothesis identities with migration ce1101653c8e. A
 ## Offline copilot foundation
 
 Added advisory provider protocol, deterministic offline demo provider and local redaction preview for common credential, email and IPv4-like patterns. No cloud transport, dashboard integration or real model yet. Redaction is incomplete and must not be treated as a guarantee of safety. Full Linux suite: 806 passed in 15.97 seconds using PYTHONPATH=src. Windows and Ruff verification pending.
+
+## Milestone 7.1 - Professional Investigation Foundation
+
+Completed December 21, 2026.
+
+Implemented:
+- Persistent investigation classification: legacy, simulation, and custom.
+- Separate professional investigation and simulation workflows.
+- Custom investigation creation and lifecycle initiation.
+- Dedicated professional investigation workspace.
+- Server-side validation and investigation-type restrictions.
+- Historical database classification and preservation.
+- Security and migration regression tests.
+
+Verification:
+- Full Windows regression suite: 1049 passed, zero failures.
+- Ruff: all checks passed.
+- 15 non-blocking dependency deprecation warnings.
+- Verified SQLite backup stored outside the repository.
+- Database migrated successfully to d86d30049e22.
+- Database integrity and foreign-key checks passed.
+- Both historical simulations preserved.
+- Browser verification of custom investigation creation and start completed.
+
+Security boundaries:
+- Local-only operation.
+- Cloud AI disabled.
+- Live command execution disabled.
+- Single-worker loopback deployment only.
+- Reviewer identity remains unauthenticated.
+- Do not enter sensitive production or customer data.
+
+Remaining development:
+- Manual evidence collection.
+- Custom hypothesis management.
+- Adaptive professional diagnostic recommendations.
+- Resolution report generation.
+- End-to-end professional workflow testing.
+- Controlled read-only diagnostic execution.
+- Additional authorization and input-boundary testing.
+
+The professional investigation foundation is operational.
+This is not yet a production-ready troubleshooting application.
