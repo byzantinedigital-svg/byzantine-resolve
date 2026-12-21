@@ -17,7 +17,14 @@ from byzantine_resolve.copilot import (
     DiagnosticOption,
     ObservationContext,
 )
-from byzantine_resolve.models.enums import EvidenceStatus, HypothesisStatus, InvestigationMode
+from byzantine_resolve.models.enums import (
+    EvidenceStatus,
+    HypothesisStatus,
+    InvestigationCategory,
+    InvestigationMode,
+    InvestigationType,
+    Severity,
+)
 from byzantine_resolve.scenarios.scenario_progress import ScenarioProgressError
 from byzantine_resolve.services.evaluation import evaluate
 from byzantine_resolve.services.investigation_service import (
@@ -61,54 +68,92 @@ def dashboard_router(factory, settings: Settings):
         with lock:
             try:
                 case = cases.get_investigation(case_id)
-                progress = simulations.progress(case_id)
                 evidence = cases.list_evidence(case_id)
                 hypotheses = cases.list_hypotheses(case_id)
-            except (LookupError, InvestigationServiceError) as exc:
-                raise HTTPException(404, "Simulation not found") from exc
-            # Explicit projection: never send locked outputs or answer keys.
-            actions = [
-                {"id": a.id, "title": a.title, "command": a.command}
-                for a in progress.available_actions()
-            ]
-            advisory = None
-            if case.status.value == "in_progress":
-                advisory = copilot.advise(
-                    AdvisoryRequest(
-                        question="Recommend the next diagnostic action.",
-                        reported_problem=case.description,
-                        completed_action_ids=progress.completed_action_ids,
-                        observations=tuple(f"{e.title}: {e.status.value}" for e in evidence[:20]),
-                        evidence_context=tuple(
-                            ObservationContext(
-                                title=e.title,
-                                status=e.status.value,
-                            )
-                            for e in evidence[:20]
-                        ),
-                        available_actions=tuple(
-                            DiagnosticOption(
-                                action_id=a["id"],
-                                title=a["title"],
-                                command=a["command"],
-                            )
-                            for a in actions
-                        ),
-                    )
+
+                is_simulation = (
+                    case.investigation_type == InvestigationType.SIMULATION
+                )
+                is_custom = (
+                    case.investigation_type == InvestigationType.CUSTOM
                 )
 
+                progress = (
+                    simulations.progress(case_id)
+                    if is_simulation
+                    else None
+                )
+
+            except (LookupError, InvestigationServiceError) as exc:
+                raise HTTPException(
+                    404, "Investigation not found"
+                ) from exc
+
+            active = (
+                case.status.value == "in_progress"
+                and (is_simulation or is_custom)
+            )
+
+            actions = []
+            advisory = None
             hints = []
-            if case.mode == InvestigationMode.LEARNING:
-                hints = [
-                    progress.scenario.get_action(a).learning_explanation
-                    for a in progress.completed_action_ids
-                ]
             feedback = None
-            if case.status.value in ("resolved", "closed"):
-                try:
-                    feedback = evaluate(simulations, case_id)
-                except LookupError:
-                    pass  # Older sessions have no stable hypothesis mapping.
+            percent = 0
+            complete = False
+
+            if progress is not None:
+                actions = [
+                    {
+                        "id": a.id,
+                        "title": a.title,
+                        "command": a.command,
+                    }
+                    for a in progress.available_actions()
+                ]
+
+                percent = progress.completion_percentage
+                complete = progress.is_complete
+
+                if active:
+                    advisory = copilot.advise(
+                        AdvisoryRequest(
+                            question="Recommend the next diagnostic action.",
+                            reported_problem=case.description,
+                            completed_action_ids=progress.completed_action_ids,
+                            observations=tuple(
+                                f"{e.title}: {e.status.value}"
+                                for e in evidence[:20]
+                            ),
+                            evidence_context=tuple(
+                                ObservationContext(
+                                    title=e.title,
+                                    status=e.status.value,
+                                )
+                                for e in evidence[:20]
+                            ),
+                            available_actions=tuple(
+                                DiagnosticOption(
+                                    action_id=a["id"],
+                                    title=a["title"],
+                                    command=a["command"],
+                                )
+                                for a in actions
+                            ),
+                        )
+                    )
+
+                if case.mode == InvestigationMode.LEARNING:
+                    hints = [
+                        progress.scenario.get_action(a).learning_explanation
+                        for a in progress.completed_action_ids
+                    ]
+
+                if case.status.value in ("resolved", "closed"):
+                    try:
+                        feedback = evaluate(simulations, case_id)
+                    except LookupError:
+                        pass
+
             return render(
                 case=case,
                 actions=actions,
@@ -117,9 +162,11 @@ def dashboard_router(factory, settings: Settings):
                 advisory=advisory,
                 hypotheses=hypotheses,
                 hints=hints,
-                percent=progress.completion_percentage,
-                active=case.status.value == "in_progress",
-                complete=progress.is_complete,
+                percent=percent,
+                active=active,
+                complete=complete,
+                is_simulation=is_simulation,
+                is_custom=is_custom,
             )
 
     async def form(request):
@@ -145,13 +192,67 @@ def dashboard_router(factory, settings: Settings):
             raise HTTPException(400, "Unable to start simulation") from exc
         return RedirectResponse(f"/dashboard/{case.id}", status_code=303)
 
+    @router.post("/custom")
+    async def create_custom(request: Request):
+        data = await form(request)
+
+        try:
+            with lock:
+                case = cases.create_investigation(
+                    title=str(data["title"]).strip(),
+                    description=str(data["description"]).strip(),
+                    category=InvestigationCategory(data["category"]),
+                    mode=InvestigationMode.PROFESSIONAL,
+                    severity=Severity(data["severity"]),
+                )
+        except (
+            KeyError,
+            ValueError,
+            ValidationError,
+            InvestigationServiceError,
+            SQLAlchemyError,
+        ) as exc:
+            raise HTTPException(
+                400, "Unable to create investigation"
+            ) from exc
+
+        return RedirectResponse(
+            f"/dashboard/{case.id}",
+            status_code=303,
+        )
+
+
     @router.post("/{case_id}")
     async def mutate(case_id: UUID, request: Request):
         data = await form(request)
         try:
             with lock:
                 operation = data["operation"]
-                if operation == "diagnostic":
+                case = cases.get_investigation(case_id)
+
+                is_simulation = (
+                    case.investigation_type == InvestigationType.SIMULATION
+                )
+                is_custom = (
+                    case.investigation_type == InvestigationType.CUSTOM
+                )
+
+                if not (is_simulation or is_custom):
+                    raise ValueError("Legacy investigations are read-only")
+
+                if is_simulation:
+                    simulations.progress(case_id)
+
+                if operation == "start":
+                    if not is_custom:
+                        raise ValueError("Only custom investigations can be started")
+
+                    cases.start_investigation(case_id)
+
+                elif operation == "diagnostic":
+                    if not is_simulation:
+                        raise ValueError("Simulation diagnostics are not available")
+
                     simulations.complete(case_id, str(data["action"]))
                 elif operation == "verify":
                     cases.verify_evidence(
@@ -180,10 +281,14 @@ def dashboard_router(factory, settings: Settings):
                         str(data["notes"]),
                     )
                 elif operation == "resolve":
-                    if not simulations.progress(case_id).is_complete:
+                    if is_simulation and not simulations.progress(case_id).is_complete:
                         raise ValueError("Diagnostics incomplete")
+
                     cases.resolve_investigation(
-                        case_id, UUID(data["hypothesis"]), str(data["notes"]), "Local reviewer"
+                        case_id,
+                        UUID(data["hypothesis"]),
+                        str(data["notes"]),
+                        "Local reviewer",
                     )
                 elif operation == "close":
                     cases.close_investigation(case_id)
@@ -332,26 +437,93 @@ section details summary {
     cursor: pointer;
     font-weight: 600;
 }</style></head><body><header><small>BYZANTINE DIGITAL / LOCAL LAB</small><h1>Byzantine Resolve</h1>
-<p>IT &amp; Security Copilot · Simulation only · Cloud and live commands disabled</p>
+<p>IT &amp; Security Copilot | Local only | Cloud and live commands disabled</p>
 <a href="/dashboard">Investigation history</a></header><main>
 {% macro hidden(operation) %}<input type="hidden" name="token" value="{{token}}">
 <input type="hidden" name="operation" value="{{operation}}">{% endmacro %}
-{% if not case %}<section><h2>Start a simulation</h2><form method="post" action="/dashboard">
+{% if not case %}
+<section>
+    <h2>Professional Investigations</h2>
+    <p>Create a custom IT support or cybersecurity investigation.</p>
+    <small>
+        Local workspace. Do not enter passwords, credentials,
+        confidential customer information, or sensitive production data.
+    </small>
+
+    <form method="post" action="/dashboard/custom">
+        {{hidden('create_custom')}}
+
+        <label>Investigation title
+            <input type="text" name="title"
+                required maxlength="200"
+                placeholder="User unable to connect to network"
+                style="width:100%">
+        </label>
+
+        <label>Reported problem
+            <textarea name="description"
+                required maxlength="10000"
+                rows="5"
+                placeholder="Describe the reported symptoms..."
+                style="width:100%"></textarea>
+        </label>
+
+        <label>Category
+            <select name="category" required>
+                <option value="it_support">IT Support</option>
+                <option value="cybersecurity">Cybersecurity</option>
+            </select>
+        </label>
+
+        <label>Severity
+            <select name="severity" required>
+                <option value="low">Low</option>
+                <option value="medium" selected>Medium</option>
+                <option value="high">High</option>
+                <option value="critical">Critical</option>
+            </select>
+        </label>
+
+        <button>Create Investigation</button>
+    </form>
+</section>
+
+<section><h2>Start a simulation</h2><form method="post" action="/dashboard">
 {{hidden('start')}}<label>Scenario <select name="scenario">{% for s in scenarios %}
 <option value="{{s.id}}">{{s.title}}</option>{% endfor %}</select></label>
 <label>Mode <select name="mode"><option value="learning">Learning</option>
 <option value="professional">Professional</option></select></label><button>Start investigation</button></form></section>
 <section><h2>Investigation history</h2>{% for c in cases|reverse %}<p><a href="/dashboard/{{c.id}}">{{c.title}}</a>
- — {{c.status.value}} · {{c.mode.value}} · {{c.created_at.strftime('%Y-%m-%d %H:%M UTC')}}</p>
+  | {{c.investigation_type.value|capitalize}} | {{c.status.value}} | {{c.mode.value}} | {{c.created_at.strftime('%Y-%m-%d %H:%M UTC')}}</p>
 {% else %}<p>No investigations yet.</p>{% endfor %}</section>
-{% else %}<section><h2>{{case.title}}</h2><p>{{case.description}}</p><p>{{case.status.value}} · {{case.mode.value}}</p>
-<label>Diagnostic progress: {{percent}}% <progress max="100" value="{{percent}}"></progress></label>
-{% if case.resolution_summary %}<p>Resolution: {{case.resolution_summary}}</p>{% endif %}</section>
+{% else %}
+<section>
+    <h2>{{case.title}}</h2>
+    <p>{{case.description}}</p>
+    <p>
+        {{case.investigation_type.value|capitalize}} |
+        {{case.status.value}} |
+        {{case.mode.value}}
+    </p>
+
+    {% if is_simulation %}
+    <label>Diagnostic progress: {{percent}}%
+        <progress max="100" value="{{percent}}"></progress>
+    </label>
+    {% elif is_custom %}
+        {% if case.status.value == 'open' %}
+        <form method="post">
+            {{hidden('start')}}
+            <button>Start Investigation</button>
+        </form>
+        {% endif %}
+    {% else %}
+        <p>Legacy investigation | Read-only access</p>
+    {% endif %}{% if case.resolution_summary %}<p>Resolution: {{case.resolution_summary}}</p>{% endif %}</section>
 {% if advisory %}
 <section>
 <h2>Investigation Copilot</h2>
 <small>Offline demo provider | Advisory only</small>
-
 {% if advisory.recommendation %}
 <div class="recommendation-card">
     <small>RECOMMENDED NEXT ACTION</small>
@@ -430,11 +602,20 @@ section details summary {
 <p>All decisions remain under technician control.</p>
 </section>
 {% endif %}
-<div class="grid"><section><h2>Available diagnostics</h2>{% if active %}{% for a in actions %}
+<div class="grid">
+{% if is_simulation %}
+<section><h2>Available diagnostics</h2>{% if active %}{% for a in actions %}
 <form method="post">{{hidden('diagnostic')}}<input type="hidden" name="action" value="{{a.id}}">
 <h3>{{a.title}}</h3><pre>{{a.command}}</pre><button>Simulate diagnostic</button></form>{% else %}
 <p>All diagnostics completed.</p>{% endfor %}{% endif %}</section>
-<section><h2>Hypotheses</h2>{% for h in hypotheses %}<h3>{{h.title}}</h3><p>{{h.description}}</p>
+{% elif is_custom %}
+<section>
+    <h2>Diagnostic Workspace</h2>
+    <p>This investigation is not a predefined simulation.</p>
+    <p>Manual diagnostic and evidence collection tools are planned.</p>
+    <small>Live command execution remains disabled.</small>
+</section>
+{% endif %}<section><h2>Hypotheses</h2>{% for h in hypotheses %}<h3>{{h.title}}</h3><p>{{h.description}}</p>
 <p>{{h.status.value}} · {{h.supporting_evidence_ids|length}} supporting · {{h.contradicting_evidence_ids|length}} contradicting</p>
 {% if active and h.status.value not in ['confirmed','eliminated'] %}<form method="post">{{hidden('associate')}}
 <input type="hidden" name="hypothesis" value="{{h.id}}"><label>Confirmed evidence <select name="evidence" required>
@@ -448,7 +629,7 @@ section details summary {
 <label>Review <select name="status"><option value="confirmed">Confirm observation</option><option value="contradicted">Reject observation</option></select></label>
 <label>Verification notes <textarea name="notes" required maxlength="2000"></textarea></label><button>Save review</button></form>{% endif %}{% else %}<p>No evidence collected.</p>{% endfor %}</section>
 {% if hints %}<section><h2>Learning notes</h2>{% for hint in hints %}<p>{{hint}}</p>{% endfor %}</section>{% endif %}
-{% if active and complete %}<section><h2>Record resolution</h2><p>Record your conclusion, not a claim that a real repair was performed.</p><form method="post">{{hidden('resolve')}}
+{% if active and (complete or is_custom) %}<section><h2>Record resolution</h2><p>Document your conclusion using verified evidence.</p><form method="post">{{hidden('resolve')}}
 <label>Confirmed root cause <select name="hypothesis" required>{% for h in hypotheses if h.status.value == 'confirmed' %}<option value="{{h.id}}">{{h.title}}</option>{% endfor %}</select></label>
 <label>Resolution summary <textarea name="notes" required maxlength="2000"></textarea></label><button>Resolve investigation</button></form></section>{% endif %}
 {% if feedback %}<section><h2>Investigation feedback</h2>
@@ -457,6 +638,6 @@ section details summary {
 <p>Expected evidence links recorded: {{feedback.correct_links}} / {{feedback.expected_links}}</p>
 <p>Unexpected links: {{feedback.unexpected_links}}</p>
 <p>Feedback compares recorded decisions with the simulation key; it does not grade written reasoning.</p></section>
-{% elif case.status.value in ['resolved','closed'] %}<p>Evaluation unavailable for this session.</p>{% endif %}
-{% if case.status.value == 'resolved' %}<form method="post">{{hidden('close')}}<button>Close investigation</button></form>{% endif %}{% endif %}
+{% elif is_simulation and case.status.value in ['resolved','closed'] %}<p>Evaluation unavailable for this session.</p>{% endif %}
+{% if (is_simulation or is_custom) and case.status.value == 'resolved' %}<form method="post">{{hidden('close')}}<button>Close investigation</button></form>{% endif %}{% endif %}
 </main></body></html>"""

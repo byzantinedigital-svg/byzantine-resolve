@@ -7,6 +7,11 @@ class InvestigationCategory(StrEnum):
     IT_SUPPORT = "it_support"
     CYBERSECURITY = "cybersecurity"
 
+class InvestigationType(StrEnum):
+    LEGACY = "legacy"
+    SIMULATION = "simulation"
+    CUSTOM = "custom"
+
 
 class InvestigationStatus(StrEnum):
     OPEN = "open"
